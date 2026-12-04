@@ -7,7 +7,6 @@ from mini_bdx_runtime.onnx_infer import OnnxInfer
 
 from mini_bdx_runtime.raw_imu import Imu
 from mini_bdx_runtime.poly_reference_motion import PolyReferenceMotion
-from mini_bdx_runtime.xbox_controller import XBoxController
 from mini_bdx_runtime.feet_contacts import FeetContacts
 from mini_bdx_runtime.eyes import Eyes
 from mini_bdx_runtime.sounds import Sounds
@@ -31,6 +30,8 @@ class RLWalk:
         pid=[30, 0, 0],
         action_scale=0.25,
         commands=False,
+        controller="xbox",
+        web_port=8080,
         pitch_bias=0,
         save_obs=False,
         replay_obs=None,
@@ -96,7 +97,19 @@ class RLWalk:
 
         self.command_freq = 20  # hz
         if self.commands:
-            self.xbox_controller = XBoxController(self.command_freq)
+            if controller == "keyboard":
+                from mini_bdx_runtime.keyboard_controller import KeyboardController
+
+                self.xbox_controller = KeyboardController(self.command_freq)
+            elif controller == "web":
+                from mini_bdx_runtime.web_controller import WebController
+
+                self.xbox_controller = WebController(self.command_freq, port=web_port)
+                self.xbox_controller.set_paused(self.paused)
+            else:
+                from mini_bdx_runtime.xbox_controller import XBoxController
+
+                self.xbox_controller = XBoxController(self.command_freq)
 
         # Reference motion, but we only really need the length of one phase
         # TODO
@@ -245,6 +258,8 @@ class RLWalk:
                             print("PAUSE")
                         else:
                             print("UNPAUSE")
+                        if hasattr(self.xbox_controller, "set_paused"):
+                            self.xbox_controller.set_paused(self.paused)
 
                 if self.paused:
                     time.sleep(0.1)
@@ -359,10 +374,19 @@ if __name__ == "__main__":
     parser.add_argument("-c", "--control_freq", type=int, default=50)
     parser.add_argument("--pitch_bias", type=float, default=0, help="deg")
     parser.add_argument(
+        "--controller",
+        choices=["xbox", "keyboard", "web", "none"],
+        default="xbox",
+        help="where walk commands come from: xbox gamepad, keyboard (in this terminal), "
+        "web (browser page on --web_port) or none (walk in place, no pause button)",
+    )
+    parser.add_argument(
+        "--web_port", type=int, default=8080, help="port of the web controller page"
+    )
+    parser.add_argument(
         "--commands",
         action="store_true",
-        default=True,
-        help="external commands, keyboard or gamepad. Launch control_server.py on host computer",
+        help="deprecated, kept for compatibility (commands are on unless --controller none)",
     )
     parser.add_argument(
         "--save_obs",
@@ -390,7 +414,9 @@ if __name__ == "__main__":
         action_scale=args.action_scale,
         pid=pid,
         control_freq=args.control_freq,
-        commands=args.commands,
+        commands=args.controller != "none",
+        controller=args.controller,
+        web_port=args.web_port,
         pitch_bias=args.pitch_bias,
         save_obs=args.save_obs,
         replay_obs=args.replay_obs,

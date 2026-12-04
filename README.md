@@ -194,3 +194,37 @@ Download the [latest policy checkpoint ](https://github.com/apirrone/Open_Duck_M
 - left and right triggers to control the left and right antennas
 - LB (new!) press and hold to increase the walking frequency, kind of a sprint mode 🙂
 ```
+
+### No xbox controller ? Use the keyboard
+
+Run the walk from an SSH terminal with `--controller keyboard` :
+
+`python v2_rl_walk_mujoco.py --onnx_model_path <path_to>/BEST_WALK_ONNX_2.onnx --controller keyboard`
+
+A terminal can't tell when a key is released, so each press adds one step of speed, which is kept until you change it. Press `SPACE` to stop moving.
+
+```
+- w / s : forward / backward          - a / d : strafe left / right
+- q / e : turn left / right           - SPACE : stop moving
+- p     : pause / unpause (A)         - r     : toggle sprint (LB)
+- + / - : phase frequency offset      - x     : projector, b : random sound
+- [ / ] : left / right antenna        - h     : help, Ctrl+C : quit
+```
+
+You can test the keys without the robot moving with `python3 mini_bdx_runtime/mini_bdx_runtime/keyboard_controller.py`.
+
+### Or use your phone's browser
+
+`python v2_rl_walk_mujoco.py --onnx_model_path <path_to>/BEST_WALK_ONNX_2.onnx --controller web`
+
+The script prints an address like `http://192.168.1.42:8080`: open it on a phone (or computer) on the same network as the duck. The page has a move joystick, a turn slider, pause / sprint / sound / light / frequency buttons and antenna sliders. Change the port with `--web_port`.
+
+If the page stops talking to the duck for 0.5 s (phone locked, wifi lost, tab closed), the duck stops moving.
+
+> There is no password : anyone who can reach the duck on the network can drive it. Use it on a network you trust, like your phone's hotspot.
+
+You can try the page without the robot moving with `python3 mini_bdx_runtime/mini_bdx_runtime/web_controller.py`.
+
+### No controller
+
+Use `--controller none` to run the walk with no controller at all (the duck walks in place, there is no pause button).
