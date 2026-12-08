@@ -9,7 +9,9 @@ RIGHT_EYE_PIN = board.D23
 
 
 class Eyes:
-    def __init__(self, blink_duration=0.1, min_interval=1.0, max_interval=4.0):
+    def __init__(
+        self, blink_duration=0.1, min_interval=1.0, max_interval=4.0, blink=True
+    ):
         self.left_eye = digitalio.DigitalInOut(LEFT_EYE_PIN)
         self.left_eye.direction = digitalio.Direction.OUTPUT
 
@@ -20,13 +22,35 @@ class Eyes:
         self.min_interval = min_interval
         self.max_interval = max_interval
 
+        self.left_on = False
+        self.right_on = False
+        self._set_eyes(False)
+
         self._stop_event = Event()
-        self._thread = Thread(target=self.run, daemon=True)
-        self._thread.start()
+        self._thread = None
+        if blink:
+            self._thread = Thread(target=self.run, daemon=True)
+            self._thread.start()
 
     def _set_eyes(self, state):
         self.left_eye.value = state
         self.right_eye.value = state
+        self.left_on = self.right_on = state
+
+    def set_eye(self, side, on):
+        """Turn one eye on or off by hand. This stops the automatic blinking."""
+        self._stop_event.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join()
+        if side == "left":
+            self.left_eye.value = self.left_on = bool(on)
+        elif side == "right":
+            self.right_eye.value = self.right_on = bool(on)
+        else:
+            raise ValueError(f"unknown eye: {side}")
+
+    def state(self):
+        return {"left": self.left_on, "right": self.right_on}
 
     def run(self):
         try:
@@ -42,7 +66,8 @@ class Eyes:
 
     def stop(self):
         self._stop_event.set()
-        self._thread.join()
+        if self._thread is not None:
+            self._thread.join()
         self._set_eyes(False)
         self.left_eye.deinit()
         self.right_eye.deinit()

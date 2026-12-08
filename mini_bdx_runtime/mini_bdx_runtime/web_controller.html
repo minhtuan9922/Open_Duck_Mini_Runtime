@@ -112,6 +112,8 @@
         <button data-press="dpad_up">Freq +</button>
         <button data-press="B">Sound</button>
         <button data-press="X">Light</button>
+        <button id="eyeLeft" class="wide" data-eye="left">Mắt trái</button>
+        <button id="eyeRight" class="wide" data-eye="right">Mắt phải</button>
       </div>
       <div class="sliders">
         <span>Antenna L</span><input type="range" id="lt" min="0" max="1" step="0.05" value="0">
@@ -190,6 +192,14 @@
     });
   });
 
+  // Eye toggles: each click flips one eye on/off; the button lights up while the eye is on
+  document.querySelectorAll("[data-eye]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      fetch("/eye", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ side: btn.dataset.eye }) }).then(r => r.json()).then(applyStatus).catch(() => {});
+    });
+  });
+
   for (const id of ["lt", "rt"]) {
     document.getElementById(id).addEventListener("input", e => { state[id] = parseFloat(e.target.value); send(); });
   }
@@ -206,6 +216,11 @@
     if (s.paused === true || s.paused === false) {
       pauseBtn.classList.toggle("paused", s.paused);
       pauseBtn.textContent = s.paused ? "Resume" : "Pause";
+    }
+    for (const side of ["left", "right"]) {
+      const btn = document.getElementById(side === "left" ? "eyeLeft" : "eyeRight");
+      btn.disabled = !s.eyes;
+      btn.classList.toggle("on", !!(s.eyes && s.eyes[side]));
     }
   }
   function setConnected(ok) {

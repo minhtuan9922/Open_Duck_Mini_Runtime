@@ -62,6 +62,7 @@ class WebController:
         self.last_state_time = 0.0
         self.pending = set()
         self.buttons = Buttons()
+        self.eyes = None  # set by the walk script to an Eyes object
 
         page = PAGE_PATH.read_bytes()
         controller = self
@@ -95,6 +96,8 @@ class WebController:
                         controller._set_state(data)
                     elif self.path == "/press":
                         controller._press(data.get("name"))
+                    elif self.path == "/eye":
+                        controller._toggle_eye(data.get("side"))
                     else:
                         self._send(404, b"{}")
                         return
@@ -135,8 +138,15 @@ class WebController:
             with self.lock:
                 self.pending.add(name)
 
+    def _toggle_eye(self, side):
+        if side not in ("left", "right"):
+            raise ValueError("side must be left or right")
+        if self.eyes is not None:
+            self.eyes.set_eye(side, not self.eyes.state()[side])
+
     def _status(self):
-        return {"ok": True, "paused": self.paused_hint}
+        eyes = self.eyes.state() if self.eyes is not None else None
+        return {"ok": True, "paused": self.paused_hint, "eyes": eyes}
 
     def set_paused(self, paused):
         """Optional: lets the page show whether the walk is paused."""

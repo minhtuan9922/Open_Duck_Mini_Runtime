@@ -123,8 +123,14 @@ class RLWalk:
         )
 
         # Optional expression features
+        self.eyes = None
         if self.duck_config.eyes:
             self.eyes = Eyes()
+        elif controller == "web" and self.commands:
+            # Eyes off, no blinking: the web page buttons switch them by hand
+            self.eyes = Eyes(blink=False)
+        if self.eyes is not None and controller == "web" and self.commands:
+            self.xbox_controller.eyes = self.eyes
         if self.duck_config.projector:
             self.projector = Projector()
         if self.duck_config.speaker:
@@ -371,7 +377,7 @@ class RLWalk:
         except KeyboardInterrupt:
             if self.duck_config.antennas:
                 self.antennas.stop()
-            if self.duck_config.eyes:
+            if self.eyes is not None:
                 self.eyes.stop()
             if self.duck_config.projector:
                 self.projector.stop()
