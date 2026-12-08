@@ -126,17 +126,27 @@ class Imu:
         while True:
             s = time.time()
             try:
-                gyro = np.array(self.imu.gyro).copy()
-                accelero = np.array(self.imu.acceleration).copy()
+                gyro = self.imu.gyro
+                accelero = self.imu.acceleration
             except Exception as e:
                 print("[IMU]:", e)
+                time.sleep(1 / self.sampling_freq)  # don't spin on I2C errors
                 continue
 
-            if gyro is None or accelero is None:
+            # The BNO055 driver returns (None, None, None) when a read fails
+            # (e.g. right after a mode change): skip the sample instead of
+            # crashing the thread on None arithmetic.
+            if (
+                gyro is None
+                or accelero is None
+                or any(v is None for v in gyro)
+                or any(v is None for v in accelero)
+            ):
+                time.sleep(1 / self.sampling_freq)
                 continue
 
-            if gyro.any() is None or accelero.any() is None:
-                continue
+            gyro = np.array(gyro, dtype=float)
+            accelero = np.array(accelero, dtype=float)
 
             accelero[0] -= self.x_offset
 

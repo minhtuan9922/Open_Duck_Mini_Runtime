@@ -211,6 +211,8 @@ class RLWalk:
 
     def run(self):
         i = 0
+        comm_failures = 0
+        MAX_COMM_FAILURES = int(self.control_freq)  # ~1 s of failed reads
         try:
             print("Starting")
             start_t = time.time()
@@ -267,7 +269,23 @@ class RLWalk:
 
                 obs = self.get_obs()
                 if obs is None:
+                    # Motor reads failed. A few in a row happen; a long run
+                    # means the board is gone (USB reset, power loss): stop
+                    # instead of spinning on I/O errors forever.
+                    comm_failures += 1
+                    if comm_failures >= MAX_COMM_FAILURES:
+                        print(
+                            f"Lost communication with the motors "
+                            f"({comm_failures} failed reads in a row), stopping"
+                        )
+                        try:
+                            self.hwi.turn_off()
+                        except Exception as e:
+                            print("Could not disable torque:", e)
+                        break
+                    time.sleep(1 / self.control_freq)
                     continue
+                comm_failures = 0
 
                 self.imitation_i += 1 * (
                     self.phase_frequency_factor + self.phase_frequency_factor_offset
@@ -329,7 +347,14 @@ class RLWalk:
                     self.motor_targets, list(self.hwi.joints.keys())
                 )
 
-                self.hwi.set_position_all(action_dict)
+                try:
+                    self.hwi.set_position_all(action_dict)
+                except OSError as e:
+                    print("Motor write failed:", e)
+                    comm_failures += 1
+                    if comm_failures >= MAX_COMM_FAILURES:
+                        print("Lost communication with the motors, stopping")
+                        break
 
                 i += 1
 

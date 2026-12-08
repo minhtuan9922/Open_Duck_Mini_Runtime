@@ -118,6 +118,7 @@ class Imu:
                 )
             except Exception as e:
                 print("[IMU]:", e)
+                time.sleep(1 / self.sampling_freq)  # don't spin on read errors
                 continue
 
             # Converting to correct axes
