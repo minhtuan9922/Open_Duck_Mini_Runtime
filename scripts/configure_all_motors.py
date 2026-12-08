@@ -1,4 +1,5 @@
 from pypot.feetech import FeetechSTS3215IO
+from mini_bdx_runtime.serial_port import find_motor_port
 import time
 
 joints = {
@@ -21,7 +22,7 @@ joints = {
 joints_inv = {v: k for k, v in joints.items()}
 
 ids = list(joints.values())
-io = FeetechSTS3215IO("/dev/ttyACM0")
+io = FeetechSTS3215IO(find_motor_port())
 for current_id in ids:
     print("Configuring", joints_inv[current_id])
     io.set_lock({current_id: 0})

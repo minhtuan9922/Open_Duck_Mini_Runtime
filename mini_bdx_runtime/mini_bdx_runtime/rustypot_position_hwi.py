@@ -3,10 +3,14 @@ import time
 import numpy as np
 import rustypot
 from mini_bdx_runtime.duck_config import DuckConfig
+from mini_bdx_runtime.serial_port import find_motor_port
 
 
 class HWI:
-    def __init__(self, duck_config: DuckConfig, usb_port: str = "/dev/ttyACM0"):
+    def __init__(self, duck_config: DuckConfig, usb_port: str = None):
+        if usb_port is None:
+            usb_port = find_motor_port()
+        print(f"Motor board serial port: {usb_port}")
 
         self.duck_config = duck_config
 

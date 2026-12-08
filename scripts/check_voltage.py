@@ -1,7 +1,8 @@
 from pypot.feetech import FeetechSTS3215IO
+from mini_bdx_runtime.serial_port import find_motor_port
 
 io = FeetechSTS3215IO(
-    "/dev/ttyACM0",
+    find_motor_port(),
     baudrate=1000000,
     use_sync_read=True,
 )

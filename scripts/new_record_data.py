@@ -1,4 +1,5 @@
 from pypot.feetech import FeetechSTS3215IO
+from mini_bdx_runtime.serial_port import find_motor_port
 import pickle
 import numpy as np
 import time
@@ -12,7 +13,7 @@ parser.add_argument(
     default=False,
 )
 args = parser.parse_args()
-io = FeetechSTS3215IO("/dev/ttyACM0")
+io = FeetechSTS3215IO(find_motor_port())
 
 
 def convert_load(raw_load):

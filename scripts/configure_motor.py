@@ -1,4 +1,5 @@
 from pypot.feetech import FeetechSTS3215IO
+from mini_bdx_runtime.serial_port import find_motor_port
 import argparse
 import time
 
@@ -7,8 +8,8 @@ DEFAULT_ID = 1  # A brand new motor should have id 1
 parser = argparse.ArgumentParser()
 parser.add_argument(
     "--port",
-    help="The port the motor is connected to. Default is /dev/ttyACM0. Use `ls /dev/tty* | grep usb` to find the port.",
-    default="/dev/ttyACM0",
+    help="The port the motor is connected to. Default: auto-detect (see mini_bdx_runtime/serial_port.py). Use `ls /dev/serial/by-id/` to find the port.",
+    default=find_motor_port(),
 )
 parser.add_argument("--id", help="The id to set to the motor.", type=str, required=True)
 args = parser.parse_args()

@@ -25,7 +25,7 @@ class RLWalk:
         self,
         onnx_model_path: str,
         duck_config_path: str = f"{HOME_DIR}/duck_config.json",
-        serial_port: str = "/dev/ttyACM0",
+        serial_port: str = None,
         control_freq: float = 50,
         pid=[30, 0, 0],
         action_scale=0.25,
@@ -367,6 +367,12 @@ if __name__ == "__main__":
         required=False,
         default=f"{HOME_DIR}/duck_config.json",
     )
+    parser.add_argument(
+        "--serial_port",
+        type=str,
+        default=None,
+        help="motor board serial port (default: auto-detect, see serial_port.py)",
+    )
     parser.add_argument("-a", "--action_scale", type=float, default=0.25)
     parser.add_argument("-p", type=int, default=30)
     parser.add_argument("-i", type=int, default=0)
@@ -411,6 +417,7 @@ if __name__ == "__main__":
     rl_walk = RLWalk(
         args.onnx_model_path,
         duck_config_path=args.duck_config_path,
+        serial_port=args.serial_port,
         action_scale=args.action_scale,
         pid=pid,
         control_freq=args.control_freq,
