@@ -15,9 +15,20 @@ from mini_bdx_runtime.bno055_utils import open_bno055
 # TODO filter spikes
 class Imu:
     def __init__(
-        self, sampling_freq, user_pitch_bias=0, calibrate=False, upside_down=True
+        self,
+        sampling_freq,
+        user_pitch_bias=0,
+        calibrate=False,
+        upside_down=True,
+        yaw_offset_deg=0.0,
     ):
         self.sampling_freq = sampling_freq
+        # Rotation about the vertical axis applied to gyro and accelerometer
+        # vectors, for a board mounted rotated in the trunk. The output frame
+        # must be x forward, y left, z up.
+        c = np.cos(np.radians(yaw_offset_deg))
+        s = np.sin(np.radians(yaw_offset_deg))
+        self.yaw_rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         self.calibrate = calibrate
 
         i2c = busio.I2C(board.SCL, board.SDA)
@@ -145,8 +156,8 @@ class Imu:
                 time.sleep(1 / self.sampling_freq)
                 continue
 
-            gyro = np.array(gyro, dtype=float)
-            accelero = np.array(accelero, dtype=float)
+            gyro = self.yaw_rotation @ np.array(gyro, dtype=float)
+            accelero = self.yaw_rotation @ np.array(accelero, dtype=float)
 
             accelero[0] -= self.x_offset
 
