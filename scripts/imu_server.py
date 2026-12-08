@@ -2,6 +2,7 @@ import socket
 import time
 import pickle
 from mini_bdx_runtime.imu import Imu
+from mini_bdx_runtime.duck_config import DuckConfig
 from threading import Thread
 import time
 
@@ -21,7 +22,11 @@ class IMUServer:
         self.server_socket.bind((self.host, self.port))
 
         if imu is None:
-            self.imu = Imu(50, user_pitch_bias=args.pitch_bias, upside_down=False)
+            self.imu = Imu(
+                50,
+                user_pitch_bias=args.pitch_bias,
+                upside_down=DuckConfig().imu_upside_down,
+            )
         else:
             self.imu = imu
         self.stop = False

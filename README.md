@@ -64,6 +64,8 @@ TODO set 400KHz ?
 
 ### Set the usbserial latency timer
 
+> Only needed if your motor control board uses an FTDI chip (`ftdi_sio` driver, shows up as `/dev/ttyUSB*`). Boards with a CH343 chip (`lsusb` shows `1a86:55d3`) use the `cdc_acm` driver and show up as `/dev/ttyACM0`, which has no latency timer: skip this step for them.
+
 ```bash
 cd  /etc/udev/rules.d/
 sudo touch 99-usb-serial.rules
@@ -129,6 +131,10 @@ cd Open_Duck_Mini_Runtime
 git checkout v2
 pip install -e .
 ```
+
+> On Raspberry Pi OS trixie (Python 3.13), `setup.cfg` accepts newer numpy, onnxruntime and pygame than the original pins, since those have no Python 3.13 wheels. If an older install fails with `The platform library 'gpiod' was not found`, run `pip install "gpiod>=2.2.2,<3"`.
+
+> Run the scripts from the `scripts/` directory (or anywhere outside the repo root). From the repo root, the `mini_bdx_runtime/` folder shadows the installed package and imports fail with `ModuleNotFoundError: No module named 'mini_bdx_runtime.xxx'`.
 
 In Raspberry Pi 5, you need to perform the following operations
 

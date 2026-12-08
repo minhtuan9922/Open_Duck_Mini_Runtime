@@ -12,6 +12,8 @@ from threading import Thread
 import time
 from scipy.spatial.transform import Rotation as R
 
+from mini_bdx_runtime.bno055_utils import open_bno055
+
 
 # TODO filter spikes
 class Imu:
@@ -27,7 +29,7 @@ class Imu:
         # self.imu = adafruit_bno055.BNO055_UART(self.uart)
 
         i2c = busio.I2C(board.SCL, board.SDA)
-        self.imu = adafruit_bno055.BNO055_I2C(i2c)
+        self.imu = open_bno055(i2c)
 
         self.imu.mode = adafruit_bno055.IMUPLUS_MODE
         # self.imu.mode = adafruit_bno055.ACCGYRO_MODE
