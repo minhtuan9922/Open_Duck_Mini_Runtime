@@ -66,15 +66,40 @@
   button.wide { grid-column: span 2; }
   #pause.paused { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
 
+  .keyhelp { display: none; }
+  @media (hover: hover) and (pointer: fine) { .keyhelp { display: block; } }
+  kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+
   .sliders { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px 10px; align-items: center; font-size: 12px; color: var(--muted); }
-  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=range] { width: 100%; min-width: 0; accent-color: var(--accent); }
+
+  .readouts { display: flex; flex-direction: column; gap: 4px; }
 
   @media (orientation: landscape) {
     .main {
-      grid-template-columns: 1fr minmax(240px, 1fr) 1fr; grid-template-rows: 1fr;
+      /* minmax(0, 1fr): the row must not grow to fit the controls, or the page overflows the screen */
+      grid-template-columns: 1fr minmax(240px, 1fr) 1fr; grid-template-rows: minmax(0, 1fr);
       grid-template-areas: "move controls turn";
     }
-    .controls { justify-content: center; }
+    /* If the controls still do not fit, they scroll instead of pushing the page down */
+    .controls {
+      justify-content: safe center; min-height: 0; overflow-x: hidden; overflow-y: auto; touch-action: pan-y;
+      scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+    }
+    .readouts { flex-direction: row; justify-content: center; gap: 20px; }
+  }
+  /* Phones held sideways: the browser bars leave very little height, so tighten everything */
+  @media (orientation: landscape) and (max-height: 500px) {
+    body { padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); gap: 6px; }
+    h1 { font-size: 15px; }
+    .main { gap: 8px; }
+    .controls { gap: 6px; }
+    .buttons { gap: 6px; }
+    button { padding: 7px 4px; font-size: 14px; border-radius: 10px; }
+    .pad { gap: 4px; padding: 4px; }
+    .stick { width: min(90cqw, calc(100cqh - 28px), 240px); }
+    .stick.horizontal { height: 52px; }
+    .stick.horizontal .knob { width: 42px; }
   }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
@@ -93,8 +118,10 @@
     <div class="status"><span id="statusText">Connecting…</span><span class="dot" id="dot"></span></div>
   </header>
 
-  <div class="readout" id="readout">fwd 0.00 · side 0.00 · turn 0.00</div>
-  <div class="readout" id="speed">0.000 m/s · 0.000 m/s · 0.00 rad/s</div>
+  <div class="readouts">
+    <div class="readout" id="readout">fwd 0.00 · side 0.00 · turn 0.00</div>
+    <div class="readout" id="speed">0.000 m/s · 0.000 m/s · 0.00 rad/s</div>
+  </div>
 
   <div class="main">
     <div class="pad" id="movePad">
@@ -117,6 +144,11 @@
         <button id="eyeRight" class="wide" data-eye="right">Mắt phải</button>
       </div>
       <div class="readout" id="freqInfo">Freq offset –</div>
+      <div class="readout keyhelp">
+        <kbd>W</kbd><kbd>S</kbd> tới/lùi · <kbd>A</kbd><kbd>D</kbd> xoay · <kbd>Q</kbd><kbd>E</kbd> ngang ·
+        <kbd>Shift</kbd> sprint · <kbd>Space</kbd> pause · <kbd>-</kbd><kbd>=</kbd> freq ·
+        <kbd>M</kbd> sound · <kbd>L</kbd> light · <kbd>1</kbd><kbd>2</kbd> mắt
+      </div>
       <div class="sliders">
         <!-- The walk script drives the left antenna from rt and the right one from lt -->
         <span>Antenna L</span><input type="range" id="rt" min="0" max="1" step="0.05" value="0">
@@ -258,9 +290,69 @@
   }
   setInterval(send, 100);
 
+  // Keyboard. Uses e.code so it works whatever the keyboard layout or input method.
+  // Movement keys count while held; the others act once per press, like the buttons.
+  const MOVE_KEYS = {
+    KeyW: ["move_x", 1], ArrowUp: ["move_x", 1], KeyS: ["move_x", -1], ArrowDown: ["move_x", -1],
+    KeyA: ["turn", 1], ArrowLeft: ["turn", 1], KeyD: ["turn", -1], ArrowRight: ["turn", -1],
+    KeyQ: ["move_y", 1], KeyE: ["move_y", -1],
+  };
+  const PRESS_KEYS = {
+    Space: "pause", Minus: '[data-press="dpad_down"]', Equal: '[data-press="dpad_up"]',
+    KeyM: '[data-press="B"]', KeyL: '[data-press="X"]', Digit1: "eyeLeft", Digit2: "eyeRight",
+  };
+  const held = new Set();
+  function applyKeys() {
+    const v = { move_x: 0, move_y: 0, turn: 0 };
+    for (const code of held) if (MOVE_KEYS[code]) { const [axis, d] = MOVE_KEYS[code]; v[axis] += d; }
+    for (const axis in v) state[axis] = Math.max(-1, Math.min(1, v[axis]));
+    send();
+  }
+  function releaseKeys() {
+    const hadMove = [...held].some(c => MOVE_KEYS[c]);
+    held.clear();
+    if (hadMove) applyKeys();
+    if (state.sprint) setSprint(false);
+  }
+  const isShift = code => code === "ShiftLeft" || code === "ShiftRight";
+  window.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    // Let the antenna sliders keep their arrow keys
+    if (e.target instanceof HTMLInputElement) return;
+    const code = e.code;
+    if (MOVE_KEYS[code]) {
+      e.preventDefault();
+      if (!held.has(code)) { held.add(code); applyKeys(); }
+    } else if (isShift(code)) {
+      e.preventDefault();
+      if (!state.sprint) setSprint(true);
+    } else if (PRESS_KEYS[code]) {
+      e.preventDefault();
+      if (e.repeat) return;
+      const t = PRESS_KEYS[code];
+      const btn = t.startsWith("[") ? document.querySelector(t) : document.getElementById(t);
+      if (btn) btn.click();
+    }
+  });
+  window.addEventListener("keyup", e => {
+    const code = e.code;
+    if (MOVE_KEYS[code]) {
+      e.preventDefault();
+      if (held.delete(code)) applyKeys();
+    } else if (isShift(code)) {
+      e.preventDefault();
+      setSprint(false);
+    } else if (PRESS_KEYS[code]) {
+      // Stops Space from also clicking whichever button has focus
+      e.preventDefault();
+    }
+  });
+  // Safety: a key released while the window is not focused never sends keyup, so stop on blur
+  window.addEventListener("blur", releaseKeys);
+
   // Leaving the page or locking the phone: release everything
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { resetMove(); resetTurn(); setSprint(false); }
+    if (document.hidden) { releaseKeys(); resetMove(); resetTurn(); setSprint(false); }
   });
 })();
 </script>
