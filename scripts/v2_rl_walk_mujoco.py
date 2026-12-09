@@ -125,6 +125,8 @@ class RLWalk:
             self.duck_config.phase_frequency_factor_offset
         )
 
+        self.last_antenna_target = None  # last (left, right) antenna command written
+
         # Optional expression features
         self.eyes = None
         if self.duck_config.eyes:
@@ -269,8 +271,13 @@ class RLWalk:
                             self.sounds.play_random_sound()
 
                     if self.duck_config.antennas:
-                        self.antennas.set_position_left(right_trigger)
-                        self.antennas.set_position_right(left_trigger)
+                        # Each PWM write is slow (sysfs): only write when a
+                        # trigger moved, so the control loop keeps its budget.
+                        antenna_target = (right_trigger, left_trigger)
+                        if antenna_target != self.last_antenna_target:
+                            self.antennas.set_position_left(right_trigger)
+                            self.antennas.set_position_right(left_trigger)
+                            self.last_antenna_target = antenna_target
 
                     if self.buttons.A.triggered:
                         self.paused = not self.paused
@@ -386,13 +393,22 @@ class RLWalk:
                 time.sleep(max(0, 1 / self.control_freq - took))
 
         except KeyboardInterrupt:
+            # A failure while switching off one extra (e.g. a PWM write cut by
+            # Ctrl+C) must not skip the others or the saving of the obs.
+            stops = [self.feet_contacts.stop]
             if self.duck_config.antennas:
-                self.antennas.stop()
+                stops.append(self.antennas.stop)
             if self.eyes is not None:
-                self.eyes.stop()
+                stops.append(self.eyes.stop)
             if self.duck_config.projector:
-                self.projector.stop()
-            self.feet_contacts.stop()
+                stops.append(self.projector.stop)
+            for stop in stops:
+                try:
+                    stop()
+                # BaseException: the PWM library re-raises the stored
+                # KeyboardInterrupt that cut its last write.
+                except BaseException as e:
+                    print(f"Error while stopping {stop.__qualname__}: {e!r}")
 
         if self.save_obs:
             pickle.dump(self.saved_obs, open("robot_saved_obs.pkl", "wb"))
