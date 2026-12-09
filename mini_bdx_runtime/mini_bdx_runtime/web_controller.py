@@ -152,6 +152,8 @@ class WebController:
             "paused": self.paused_hint,
             "eyes": eyes,
             "freq_offset": self.freq_offset_hint,
+            # Speed limits the -1..1 stick values are scaled to, so the page can show real units
+            "ranges": {"x": X_RANGE, "y": Y_RANGE, "yaw": YAW_RANGE},
         }
 
     def set_paused(self, paused):

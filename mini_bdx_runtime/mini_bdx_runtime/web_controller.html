@@ -93,7 +93,8 @@
     <div class="status"><span id="statusText">Connecting…</span><span class="dot" id="dot"></span></div>
   </header>
 
-  <div class="readout" id="readout">vx 0.00 · vy 0.00 · yaw 0.00</div>
+  <div class="readout" id="readout">fwd 0.00 · side 0.00 · turn 0.00</div>
+  <div class="readout" id="speed">0.000 m/s · 0.000 m/s · 0.00 rad/s</div>
 
   <div class="main">
     <div class="pad" id="movePad">
@@ -127,6 +128,10 @@
 <script>
 (() => {
   const state = { move_x: 0, move_y: 0, turn: 0, sprint: false, lt: 0, rt: 0 };
+  // Speed limits [min, max]; replaced by the robot's values from the first status reply
+  let ranges = { x: [-0.15, 0.15], y: [-0.2, 0.2], yaw: [-1.0, 1.0] };
+  // Same mapping as _scale() in web_controller.py (asymmetric ranges allowed)
+  const scale = (v, r) => v * (v >= 0 ? Math.abs(r[1]) : Math.abs(r[0]));
 
   // Virtual joystick. axes: "xy" or "x". onMove(nx, ny) gets -1..1 values (y up = +).
   function makeStick(el, axes, onMove) {
@@ -211,11 +216,18 @@
   const statusText = document.getElementById("statusText");
   const pauseBtn = document.getElementById("pause");
   const readout = document.getElementById("readout");
+  const speed = document.getElementById("speed");
+  function showCommand() {
+    readout.textContent = `fwd ${state.move_x.toFixed(2)} · side ${state.move_y.toFixed(2)} · turn ${state.turn.toFixed(2)}`;
+    speed.textContent = `${scale(state.move_x, ranges.x).toFixed(3)} m/s · ` +
+      `${scale(state.move_y, ranges.y).toFixed(3)} m/s · ${scale(state.turn, ranges.yaw).toFixed(2)} rad/s`;
+  }
   const freqInfo = document.getElementById("freqInfo");
   let inFlight = false, fails = 0;
 
   function applyStatus(s) {
     if (!s) return;
+    if (s.ranges && s.ranges.x && s.ranges.y && s.ranges.yaw) { ranges = s.ranges; showCommand(); }
     if (s.paused === true || s.paused === false) {
       pauseBtn.classList.toggle("paused", s.paused);
       pauseBtn.textContent = s.paused ? "Resume" : "Pause";
@@ -235,7 +247,7 @@
     statusText.textContent = ok ? "Connected" : "No connection";
   }
   function send() {
-    readout.textContent = `fwd ${state.move_x.toFixed(2)} · side ${state.move_y.toFixed(2)} · turn ${state.turn.toFixed(2)}`;
+    showCommand();
     if (inFlight) return;
     inFlight = true;
     fetch("/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) })
