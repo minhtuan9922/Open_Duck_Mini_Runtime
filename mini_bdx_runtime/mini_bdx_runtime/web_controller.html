@@ -115,9 +115,11 @@
         <button id="eyeLeft" class="wide" data-eye="left">Mắt trái</button>
         <button id="eyeRight" class="wide" data-eye="right">Mắt phải</button>
       </div>
+      <div class="readout" id="freqInfo">Freq offset –</div>
       <div class="sliders">
-        <span>Antenna L</span><input type="range" id="lt" min="0" max="1" step="0.05" value="0">
-        <span>Antenna R</span><input type="range" id="rt" min="0" max="1" step="0.05" value="0">
+        <!-- The walk script drives the left antenna from rt and the right one from lt -->
+        <span>Antenna L</span><input type="range" id="rt" min="0" max="1" step="0.05" value="0">
+        <span>Antenna R</span><input type="range" id="lt" min="0" max="1" step="0.05" value="0">
       </div>
     </div>
   </div>
@@ -209,6 +211,7 @@
   const statusText = document.getElementById("statusText");
   const pauseBtn = document.getElementById("pause");
   const readout = document.getElementById("readout");
+  const freqInfo = document.getElementById("freqInfo");
   let inFlight = false, fails = 0;
 
   function applyStatus(s) {
@@ -216,6 +219,10 @@
     if (s.paused === true || s.paused === false) {
       pauseBtn.classList.toggle("paused", s.paused);
       pauseBtn.textContent = s.paused ? "Resume" : "Pause";
+    }
+    if (typeof s.freq_offset === "number") {
+      const o = s.freq_offset;
+      freqInfo.textContent = `Freq offset ${o >= 0 ? "+" : ""}${o.toFixed(2)} · nhịp ${(1 + o).toFixed(2)}×`;
     }
     for (const side of ["left", "right"]) {
       const btn = document.getElementById(side === "left" ? "eyeLeft" : "eyeRight");

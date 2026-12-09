@@ -107,6 +107,9 @@ class RLWalk:
 
                 self.xbox_controller = WebController(self.command_freq, port=web_port)
                 self.xbox_controller.set_paused(self.paused)
+                self.xbox_controller.set_freq_offset(
+                    self.duck_config.phase_frequency_factor_offset
+                )
             else:
                 from mini_bdx_runtime.xbox_controller import XBoxController
 
@@ -234,12 +237,20 @@ class RLWalk:
                     )
                     if self.buttons.dpad_up.triggered:
                         self.phase_frequency_factor_offset += 0.05
+                        if hasattr(self.xbox_controller, "set_freq_offset"):
+                            self.xbox_controller.set_freq_offset(
+                                self.phase_frequency_factor_offset
+                            )
                         print(
                             f"Phase frequency factor offset {round(self.phase_frequency_factor_offset, 3)}"
                         )
 
                     if self.buttons.dpad_down.triggered:
                         self.phase_frequency_factor_offset -= 0.05
+                        if hasattr(self.xbox_controller, "set_freq_offset"):
+                            self.xbox_controller.set_freq_offset(
+                                self.phase_frequency_factor_offset
+                            )
                         print(
                             f"Phase frequency factor offset {round(self.phase_frequency_factor_offset, 3)}"
                         )

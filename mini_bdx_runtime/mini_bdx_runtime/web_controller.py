@@ -58,6 +58,7 @@ class WebController:
         self.left_trigger = 0.0
         self.right_trigger = 0.0
         self.paused_hint = None  # last pause state reported to the page
+        self.freq_offset_hint = None  # last phase frequency offset reported to the page
 
         self.last_state_time = 0.0
         self.pending = set()
@@ -146,11 +147,20 @@ class WebController:
 
     def _status(self):
         eyes = self.eyes.state() if self.eyes is not None else None
-        return {"ok": True, "paused": self.paused_hint, "eyes": eyes}
+        return {
+            "ok": True,
+            "paused": self.paused_hint,
+            "eyes": eyes,
+            "freq_offset": self.freq_offset_hint,
+        }
 
     def set_paused(self, paused):
         """Optional: lets the page show whether the walk is paused."""
         self.paused_hint = paused
+
+    def set_freq_offset(self, offset):
+        """Optional: lets the page show the phase frequency factor offset."""
+        self.freq_offset_hint = round(float(offset), 3)
 
     def get_last_command(self):
         with self.lock:
