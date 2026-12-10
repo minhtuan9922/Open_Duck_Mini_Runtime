@@ -92,6 +92,19 @@ class WebController:
         self.pending = set()
         self.buttons = Buttons()
         self.eyes = None  # set by the walk script to an Eyes object
+        self.speech = None  # set by the walk script to a Speech object
+        self.voice = None  # set by the walk script to a VoiceChat object
+        self.battery = None  # set by the walk script to a Battery object
+        # Moves asked for by the voice chat: (move_x, move_y, turn) until a time.
+        # Only used while the page's sticks are at rest; touching them cancels it.
+        self.agent_move_cmd = (0.0, 0.0, 0.0)
+        self.agent_move_until = 0.0
+        self.agent_wiggle_until = 0.0
+        # Head poses asked for by the voice chat: [(end time, (pitch, yaw, roll))],
+        # in the page's -1..1 convention. While it runs and until the head is back
+        # at the centre, the robot stands still as in head mode.
+        self.agent_head_plan = []
+        self.agent_head_settling = False
 
         page = PAGE_PATH.read_bytes()
         controller = self
@@ -127,6 +140,16 @@ class WebController:
                         controller._press(data.get("name"))
                     elif self.path == "/eye":
                         controller._toggle_eye(data.get("side"))
+                    elif self.path == "/say":
+                        controller._say(data.get("text"), data.get("mode") == "ask")
+                    elif self.path == "/listen":
+                        controller._listen(bool(data.get("on")))
+                    elif self.path == "/interrupt":
+                        if controller.voice is not None:
+                            controller.voice.interrupt()
+                    elif self.path == "/wake":
+                        if controller.voice is not None:
+                            controller.voice.set_wake(bool(data.get("on")))
                     else:
                         self._send(404, b"{}")
                         return
@@ -179,6 +202,107 @@ class WebController:
         if self.eyes is not None:
             self.eyes.set_eye(side, not self.eyes.state()[side])
 
+    def _say(self, text, ask=False):
+        """ask: the text goes to the chat, which answers and may act;
+        otherwise the robot just reads it out."""
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("text must be a non-empty string")
+        if ask and self.voice is not None:
+            self.agent_stop()  # a new request replaces what it was told before
+            self.voice.ask_text(text)
+        elif self.speech is not None:
+            self.speech.say(text[:500])
+
+    def _listen(self, on):
+        if self.voice is None:
+            return
+        if on:
+            self.agent_stop()  # talking to the robot stops what it was told before
+            self.voice.start()
+        else:
+            self.voice.stop()
+
+    # Voice chat actions. Safe to call from any thread.
+    AGENT_MOVES = {
+        "forward": (0.8, 0.0, 0.0),
+        "backward": (-0.8, 0.0, 0.0),
+        "left": (0.0, 0.8, 0.0),
+        "right": (0.0, -0.8, 0.0),
+        "turn_left": (0.0, 0.0, 0.6),
+        "turn_right": (0.0, 0.0, -0.6),
+    }
+    AGENT_MAX_S = 5.0
+
+    # Head poses, page convention: pitch up +, yaw left +, roll tilt left +
+    AGENT_LOOKS = {
+        "up": (0.6, 0.0, 0.0),
+        "down": (-0.9, 0.0, 0.0),
+        "left": (0.0, 0.8, 0.0),
+        "right": (0.0, -0.8, 0.0),
+        "tilt_left": (0.0, 0.0, 0.8),
+        "tilt_right": (0.0, 0.0, -0.8),
+        "center": (0.0, 0.0, 0.0),
+    }
+    # Gestures: (pose, seconds) steps. The head moves at HEAD_RATE_RAD_S, so each
+    # step is long enough to get there.
+    AGENT_GESTURES = {
+        "nod": [((-0.9, 0.0, 0.0), 0.4), ((0.3, 0.0, 0.0), 0.4)] * 3,
+        "shake": [((0.0, 0.6, 0.0), 0.45), ((0.0, -0.6, 0.0), 0.45)] * 3,
+        "tilt": [((0.0, 0.0, 0.8), 1.5)],
+    }
+
+    def agent_move(self, direction, seconds):
+        cmd = self.AGENT_MOVES.get(direction)
+        if cmd is None:
+            raise ValueError(f"unknown direction {direction!r}")
+        seconds = max(0.5, min(self.AGENT_MAX_S, float(seconds)))
+        with self.lock:
+            self.agent_head_plan = []  # walking needs the head centred
+            self.agent_move_cmd = cmd
+            self.agent_move_until = time.time() + seconds
+        return seconds
+
+    def agent_stop(self):
+        with self.lock:
+            self.agent_move_until = 0.0
+            self.agent_head_plan = []
+
+    def _agent_head(self, steps):
+        """Returns how long it takes, with the head's way back to the centre."""
+        now = time.time()
+        plan = []
+        for pose, seconds in steps:
+            now += seconds
+            plan.append((now, pose))
+        with self.lock:
+            self.agent_move_until = 0.0  # the robot stands still for head moves
+            self.agent_head_plan = plan
+            self.agent_head_settling = True
+        return sum(seconds for _, seconds in steps) + 0.6
+
+    def agent_look(self, direction, seconds=2.0):
+        pose = self.AGENT_LOOKS.get(direction)
+        if pose is None:
+            raise ValueError(f"unknown look direction {direction!r}")
+        return self._agent_head([(pose, max(0.5, min(self.AGENT_MAX_S, float(seconds))))])
+
+    def agent_gesture(self, name):
+        steps = self.AGENT_GESTURES.get(name)
+        if steps is None:
+            raise ValueError(f"unknown gesture {name!r}")
+        return self._agent_head(steps)
+
+    def _agent_head_pose(self, now):
+        """The voice chat's head pose now, or None. Called with the lock held."""
+        while self.agent_head_plan and self.agent_head_plan[0][0] <= now:
+            self.agent_head_plan.pop(0)
+        return self.agent_head_plan[0][1] if self.agent_head_plan else None
+
+    def agent_wiggle(self, seconds=3.0):
+        with self.lock:
+            self.agent_wiggle_until = time.time() + seconds
+        return seconds
+
     def _status(self):
         eyes = self.eyes.state() if self.eyes is not None else None
         return {
@@ -186,6 +310,10 @@ class WebController:
             "paused": self.paused_hint,
             "eyes": eyes,
             "freq_offset": self.freq_offset_hint,
+            "speech": self.speech is not None,
+            "speaking": bool(self.speech is not None and self.speech.speaking),
+            "voice": self.voice.status() if self.voice is not None else None,
+            "battery": self.battery.status() if self.battery is not None else None,
             # Speed limits the -1..1 stick values are scaled to, so the page can show real units
             "ranges": {
                 "x": X_RANGE,
@@ -206,9 +334,10 @@ class WebController:
     def head_control_mode(self):
         """Same name as XBoxController's: the walk script stands still while it
         is True. It stays True if the page goes quiet, so a lost connection in
-        head mode leaves the robot standing, not stepping."""
+        head mode leaves the robot standing, not stepping. Also True while a
+        voice chat head move runs and its head returns to the centre."""
         with self.lock:
-            return self.head_mode
+            return self.head_mode or self.agent_head_settling
 
     def set_freq_offset(self, offset):
         """Optional: lets the page show the phase frequency factor offset."""
@@ -216,11 +345,28 @@ class WebController:
 
     def get_last_command(self):
         with self.lock:
-            alive = time.time() - self.last_state_time < WATCHDOG_S
+            now_wall = time.time()
+            alive = now_wall - self.last_state_time < WATCHDOG_S
             head = np.zeros(3)
             if alive:
                 move_x, move_y, turn = self.move_x, self.move_y, self.turn
                 sprint = self.sprint
+                if move_x or move_y or turn or self.head_mode:
+                    self.agent_move_until = 0.0  # the person driving wins
+                    self.agent_head_plan = []
+                elif now_wall < self.agent_move_until:
+                    move_x, move_y, turn = self.agent_move_cmd
+                agent_pose = self._agent_head_pose(now_wall)
+                if agent_pose is not None:
+                    move_x = move_y = turn = 0.0
+                    sprint = False
+                    head = np.array(
+                        [
+                            _scale(HEAD_PITCH_SIGN * agent_pose[0], HEAD_PITCH_RANGE),
+                            _scale(HEAD_YAW_SIGN * agent_pose[1], HEAD_YAW_RANGE),
+                            _scale(HEAD_ROLL_SIGN * agent_pose[2], HEAD_ROLL_RANGE),
+                        ]
+                    )
                 if self.head_mode:
                     # Walking and head control never mix, as with the Xbox controller
                     move_x = move_y = turn = 0.0
@@ -236,10 +382,16 @@ class WebController:
                 # No page: stop walking and bring the head back to the centre
                 move_x = move_y = turn = 0.0
                 sprint = False
+                self.agent_move_until = 0.0
+                self.agent_head_plan = []
             pending = self.pending
             self.pending = set()
             left_trigger = self.left_trigger
             right_trigger = self.right_trigger
+            if now_wall < self.agent_wiggle_until:
+                # Antennas flap 4 times a second; a square wave keeps the slow PWM writes few
+                up = int(now_wall * 4) % 2 == 0
+                left_trigger, right_trigger = (0.8, 0.0) if up else (0.0, 0.8)
 
             now = time.monotonic()
             dt = 0.0 if self.head_out_time is None else now - self.head_out_time
@@ -247,6 +399,10 @@ class WebController:
             step = HEAD_RATE_RAD_S * min(dt, 0.2)
             self.head_out = self.head_out + np.clip(head - self.head_out, -step, step)
             head_out = self.head_out.copy()
+            # After a voice chat head move, keep standing until the head is back
+            if self.agent_head_settling and not self.agent_head_plan:
+                if np.abs(head_out).max() < 0.01:
+                    self.agent_head_settling = False
 
         last_commands = np.around(
             [

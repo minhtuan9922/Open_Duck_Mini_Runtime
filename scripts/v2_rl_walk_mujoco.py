@@ -1,3 +1,4 @@
+import threading
 import time
 import pickle
 
@@ -11,6 +12,10 @@ from mini_bdx_runtime.feet_contacts import FeetContacts
 from mini_bdx_runtime.eyes import Eyes
 from mini_bdx_runtime.sounds import Sounds
 from mini_bdx_runtime.antennas import Antennas
+from mini_bdx_runtime.speech import Speech
+from mini_bdx_runtime.battery import Battery
+from mini_bdx_runtime.serial_port import find_motor_port
+from mini_bdx_runtime.voice_chat import VoiceChat
 from mini_bdx_runtime.projector import Projector
 from mini_bdx_runtime.rl_utils import make_action_dict, LowPassActionFilter
 from mini_bdx_runtime.duck_config import DuckConfig
@@ -67,7 +72,15 @@ class RLWalk:
                 self.control_freq, cutoff_frequency
             )
 
-        self.hwi = HWI(self.duck_config, serial_port)
+        # Battery level, read from the servos while the robot stands still.
+        # Opened before HWI: rustypot locks the port for itself once it has it.
+        port = serial_port or find_motor_port()
+        self.battery = None
+        try:
+            self.battery = Battery(port, [12, 22, 31], on_low=self.battery_low)  # hips, head
+        except Exception as e:
+            print("Battery monitor unavailable:", e)
+        self.hwi = HWI(self.duck_config, port)
 
         self.start()
 
@@ -148,6 +161,85 @@ class RLWalk:
             )
         if self.duck_config.antennas:
             self.antennas = Antennas()
+        self.speech = None
+        self.voice = None
+        if self.duck_config.voice_server_url:
+            url = self.duck_config.voice_server_url
+            self.speech = Speech(url, self.duck_config.tts_voice)
+            if self.speech.health() is None:
+                print(
+                    f"Warning: voice server {url} is not answering; "
+                    "the robot will not speak until it does"
+                )
+            if controller == "web" and self.commands:
+                self.xbox_controller.speech = self.speech
+                # Push-to-talk from the web page
+                self.voice = VoiceChat(url, self.speech, on_action=self.voice_action)
+                self.xbox_controller.voice = self.voice
+        if controller == "web" and self.commands:
+            self.xbox_controller.battery = self.battery
+
+    def battery_low(self, voltage):
+        print(f"Battery low: {voltage:.1f} V")
+        if self.speech is not None:
+            self.speech.say("Vịt đang đói, hãy cho Vịt ăn!")
+
+    def voice_action(self, name, args):
+        """Runs a robot action the voice chat asked for (from its worker thread).
+        Returns how many seconds it takes."""
+        print("Voice action:", name, args)
+        controller = self.xbox_controller
+        if name == "move":
+            if self.battery is not None and self.battery.hungry:
+                if self.speech is not None:
+                    self.speech.say("Vịt đói quá, không đi nổi. Hãy cho Vịt ăn!")
+                return 0.0
+            return controller.agent_move(args.get("direction"), args.get("seconds", 2))
+        if name == "stop":
+            controller.agent_stop()
+        elif name == "play_sound" and self.duck_config.speaker:
+            self.sounds.play(f"{args.get('name')}.wav")
+            return 1.0
+        elif name == "toggle_light" and self.duck_config.projector:
+            self.projector.switch()
+        elif name == "wiggle_antennas":
+            return controller.agent_wiggle()
+        elif name == "look":
+            return controller.agent_look(args.get("direction"), args.get("seconds", 2))
+        elif name == "head_gesture":
+            return controller.agent_gesture(args.get("gesture"))
+        elif name == "eyes" and self.eyes is not None:
+            mode = args.get("mode")
+            if mode not in ("on", "off", "blink", "wink_left", "wink_right"):
+                raise ValueError(f"unknown eyes mode {mode!r}")
+            # blinks take a second: run them aside, the head can move meanwhile
+            threading.Thread(target=self.eyes_action, args=(mode,), daemon=True).start()
+            return {"blink": 1.2, "wink_left": 0.6, "wink_right": 0.6}.get(mode, 0.0)
+        return 0.0
+
+    def eyes_action(self, mode):
+        """Eye effects for the voice chat (runs in its worker thread)."""
+        eyes = self.eyes
+        if mode in ("on", "off"):
+            eyes.set_eye("left", mode == "on")
+            eyes.set_eye("right", mode == "on")
+        elif mode == "blink":
+            for _ in range(3):
+                eyes.set_eye("left", False)
+                eyes.set_eye("right", False)
+                time.sleep(0.15)
+                eyes.set_eye("left", True)
+                eyes.set_eye("right", True)
+                time.sleep(0.25)
+        elif mode in ("wink_left", "wink_right"):
+            side = "left" if mode == "wink_left" else "right"
+            other = "right" if side == "left" else "left"
+            eyes.set_eye(other, True)
+            eyes.set_eye(side, False)
+            time.sleep(0.5)
+            eyes.set_eye(side, True)
+        else:
+            raise ValueError(f"unknown eyes mode {mode!r}")
 
     def get_obs(self):
 
@@ -329,6 +421,15 @@ class RLWalk:
                         if hasattr(self.xbox_controller, "set_paused"):
                             self.xbox_controller.set_paused(self.paused)
 
+                if self.battery is not None:
+                    if self.battery.hungry:
+                        # Low battery: no walking or turning, only standing
+                        self.last_commands = np.array(self.last_commands, dtype=float)
+                        self.last_commands[:3] = 0.0
+                    # Between two motor reads of this loop: never mixes with them
+                    moving = any(abs(c) > 0.01 for c in self.last_commands[:3])
+                    self.battery.update(moving and not self.paused)
+
                 if self.paused:
                     time.sleep(0.1)
                     continue
@@ -449,6 +550,10 @@ class RLWalk:
             # A failure while switching off one extra (e.g. a PWM write cut by
             # Ctrl+C) must not skip the others or the saving of the obs.
             stops = [self.feet_contacts.stop]
+            if self.battery is not None:
+                stops.append(self.battery.close)
+            if self.voice is not None:
+                stops.append(self.voice.close)
             if self.duck_config.antennas:
                 stops.append(self.antennas.stop)
             if self.eyes is not None:

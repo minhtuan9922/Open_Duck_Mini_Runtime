@@ -67,6 +67,27 @@
   button:disabled { opacity: .4; }
   #pause.paused { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
 
+  .say { display: none; gap: 6px; flex-wrap: wrap; }
+  .say button { flex: 1; }
+  .say.on { display: flex; }
+  .say input {
+    flex: 1 1 100%; min-width: 0; font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; user-select: text; -webkit-user-select: text;
+  }
+  .say button { padding: 8px 12px; }
+  #askBtn { display: none; }
+  #askBtn.avail { display: block; }
+  #talkBtn { display: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #talkBtn.avail { display: block; }
+  #talkBtn.listening { background: #c0392b; color: #fff; border-color: #c0392b; }
+  #stopTalkBtn { display: none; background: #c0392b; color: #fff; border-color: #c0392b; }
+  #stopTalkBtn.avail { display: block; }
+  #battery { margin-right: 10px; }
+  #battery.low { color: #c0392b; font-weight: 600; }
+  #wakeBtn { display: none; }
+  #wakeBtn.avail { display: block; }
+  #voiceInfo { display: none; }
+  #voiceInfo.on { display: block; }
   .keyhelp { display: none; }
   @media (hover: hover) and (pointer: fine) { .keyhelp { display: block; } }
   kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
@@ -116,7 +137,7 @@
 <body>
   <header>
     <h1>Duck Control</h1>
-    <div class="status"><span id="statusText">Connecting…</span><span class="dot" id="dot"></span></div>
+    <div class="status"><span id="battery" title="Pin (đo khi vịt đứng yên)"></span><span id="statusText">Connecting…</span><span class="dot" id="dot"></span></div>
   </header>
 
   <div class="readouts">
@@ -150,8 +171,18 @@
         <kbd>W</kbd><kbd>S</kbd> tới/lùi · <kbd>A</kbd><kbd>D</kbd> xoay · <kbd>Q</kbd><kbd>E</kbd> ngang ·
         <kbd>Shift</kbd> sprint · <kbd>Space</kbd> pause · <kbd>-</kbd><kbd>=</kbd> freq ·
         <kbd>M</kbd> sound · <kbd>L</kbd> light · <kbd>1</kbd><kbd>2</kbd> mắt ·
-        <kbd>H</kbd> đầu (W/S cúi-ngửa · A/D quay · Q/E nghiêng)
+        <kbd>H</kbd> đầu (W/S cúi-ngửa · A/D quay · Q/E nghiêng) · giữ <kbd>V</kbd> để nói chuyện
       </div>
+      <form class="say" id="sayForm" autocomplete="off">
+        <input id="sayText" maxlength="500" placeholder="Câu cho robot nói…" enterkeyhint="send">
+        <!-- The first submit button is what Enter does: ask, when the chat is there -->
+        <button id="askBtn" type="submit" value="ask" title="Hỏi vịt: trả lời và làm theo lệnh (Enter)">Hỏi</button>
+        <button id="sayBtn" type="submit" value="say" title="Robot đọc nguyên văn">Nói</button>
+        <button id="talkBtn" type="button" title="Giữ để nói chuyện (phím V)">🎤 Giữ để nói</button>
+        <button id="stopTalkBtn" type="button" title="Ngắt: thôi nói và dừng cử động (phím Esc)">⏹ Ngắt</button>
+        <button id="wakeBtn" type="button" title="Nghe liên tục: gọi &quot;Vịt ơi&quot; để ra lệnh">👂 Gọi tên</button>
+      </form>
+      <div class="readout" id="voiceInfo"></div>
       <div class="sliders">
         <!-- The walk script drives the left antenna from rt and the right one from lt -->
         <span>Antenna L</span><input type="range" id="rt" min="0" max="1" step="0.05" value="0">
@@ -272,6 +303,82 @@
   }
   headBtn.addEventListener("click", () => setHeadMode(!state.head_mode));
 
+  // Speech: the text goes to the robot, which has it synthesized and plays it
+  const sayForm = document.getElementById("sayForm");
+  const sayText = document.getElementById("sayText");
+  const sayBtn = document.getElementById("sayBtn");
+  const askBtn = document.getElementById("askBtn");
+  sayForm.addEventListener("submit", e => {
+    e.preventDefault();
+    const text = sayText.value.trim();
+    if (!text) return;
+    // Enter in the box arrives with no submitter in some browsers: same as the first button
+    const by = e.submitter || (askBtn.classList.contains("avail") ? askBtn : sayBtn);
+    const mode = by === askBtn ? "ask" : "say";
+    fetch("/say", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, mode }) }).then(r => r.json()).then(applyStatus).catch(() => {});
+    sayText.value = "";
+    sayText.blur();  // back to driving with the keyboard
+  });
+
+  // Voice chat: hold to talk. The robot records while held, then answers out loud.
+  const talkBtn = document.getElementById("talkBtn");
+  const voiceInfo = document.getElementById("voiceInfo");
+  let talking = false;
+  function setTalking(on) {
+    if (on === talking) return;
+    talking = on;
+    talkBtn.classList.toggle("listening", on);
+    fetch("/listen", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on }) }).then(r => r.json()).then(applyStatus).catch(() => {});
+  }
+  talkBtn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    talkBtn.setPointerCapture(e.pointerId);
+    setTalking(true);
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    talkBtn.addEventListener(ev, () => setTalking(false));
+  }
+  talkBtn.addEventListener("contextmenu", e => e.preventDefault());  // long press on phones
+  const VOICE_STATE = {
+    idle: "", listening: "🎤 đang nghe…", thinking: "💭 đang nghĩ…", speaking: "🔊 đang nói…",
+    connecting: "👂 đang kết nối…", waiting: "👂 gọi \"Vịt ơi\" để ra lệnh", awake: "🎤 vịt đang nghe…",
+  };
+  // Call by name: the robot streams its mic to the computer, which waits for "Vịt ơi"
+  const wakeBtn = document.getElementById("wakeBtn");
+  wakeBtn.addEventListener("click", () => {
+    const on = !wakeBtn.classList.contains("on");
+    fetch("/wake", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on }) }).then(r => r.json()).then(applyStatus).catch(() => {});
+  });
+  // Stop talking (and moving): drops the rest of a long answer
+  const stopTalkBtn = document.getElementById("stopTalkBtn");
+  function interrupt() {
+    fetch("/interrupt", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: "{}" }).then(r => r.json()).then(applyStatus).catch(() => {});
+  }
+  stopTalkBtn.addEventListener("click", interrupt);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && stopTalkBtn.classList.contains("avail")) interrupt();
+  });
+  function showVoice(v) {
+    stopTalkBtn.classList.toggle("avail", !!v && (v.state === "speaking" || v.state === "thinking"));
+    talkBtn.classList.toggle("avail", !!v);
+    askBtn.classList.toggle("avail", !!v);
+    wakeBtn.classList.toggle("avail", !!v);
+    wakeBtn.classList.toggle("on", !!(v && v.wake));
+    sayText.placeholder = v ? "Hỏi hoặc ra lệnh cho vịt…" : "Câu cho robot nói…";
+    voiceInfo.classList.toggle("on", !!v && !!(v.heard || v.error || v.state !== "idle" || v.wake));
+    if (!v) return;
+    const parts = [];
+    if (VOICE_STATE[v.state]) parts.push(VOICE_STATE[v.state]);
+    if (v.heard) parts.push(`Bạn: ${v.heard}`);
+    if (v.reply) parts.push(`Vịt: ${v.reply}`);
+    if (v.error) parts.push(`⚠ ${v.error}`);
+    voiceInfo.textContent = parts.join(" · ");
+  }
+
   for (const id of ["lt", "rt"]) {
     document.getElementById(id).addEventListener("input", e => { state[id] = parseFloat(e.target.value); send(); });
   }
@@ -279,6 +386,7 @@
   // Networking: send state on change and every 100 ms (the robot stops if it hears nothing for 0.5 s)
   const dot = document.getElementById("dot");
   const statusText = document.getElementById("statusText");
+  const batteryEl = document.getElementById("battery");
   const pauseBtn = document.getElementById("pause");
   const readout = document.getElementById("readout");
   const speed = document.getElementById("speed");
@@ -303,6 +411,11 @@
       pauseBtn.classList.toggle("paused", s.paused);
       pauseBtn.textContent = s.paused ? "Resume" : "Pause";
     }
+    if (typeof s.speech === "boolean") {
+      sayForm.classList.toggle("on", s.speech);
+      sayBtn.classList.toggle("on", !!s.speaking);
+    }
+    if ("voice" in s) showVoice(s.voice);
     if (typeof s.freq_offset === "number") {
       const o = s.freq_offset;
       freqInfo.textContent = `Freq offset ${o >= 0 ? "+" : ""}${o.toFixed(2)} · nhịp ${(1 + o).toFixed(2)}×`;
@@ -312,6 +425,10 @@
       btn.disabled = !s.eyes;
       btn.classList.toggle("on", !!(s.eyes && s.eyes[side]));
     }
+    const b = s.battery;
+    batteryEl.textContent = b ? `${b.low ? "🪫" : "🔋"} ${b.voltage.toFixed(1)} V · ${b.percent}%` : "";
+    batteryEl.classList.toggle("low", !!(b && b.low));
+    if (b && b.hungry) batteryEl.textContent += " · đói, không đi được";
   }
   function setConnected(ok) {
     dot.classList.toggle("ok", ok);
@@ -358,6 +475,7 @@
     held.clear();
     if (hadMove) applyKeys();
     if (state.sprint) setSprint(false);
+    setTalking(false);
   }
   const isShift = code => code === "ShiftLeft" || code === "ShiftRight";
   window.addEventListener("keydown", e => {
@@ -373,6 +491,9 @@
     } else if (isShift(code)) {
       e.preventDefault();
       if (!state.sprint) setSprint(true);
+    } else if (code === "KeyV") {
+      e.preventDefault();
+      if (!e.repeat && talkBtn.classList.contains("avail")) setTalking(true);
     } else if (PRESS_KEYS[code]) {
       e.preventDefault();
       if (e.repeat) return;
@@ -389,6 +510,9 @@
     } else if (isShift(code)) {
       e.preventDefault();
       setSprint(false);
+    } else if (code === "KeyV") {
+      e.preventDefault();
+      setTalking(false);
     } else if (PRESS_KEYS[code]) {
       // Stops Space from also clicking whichever button has focus
       e.preventDefault();

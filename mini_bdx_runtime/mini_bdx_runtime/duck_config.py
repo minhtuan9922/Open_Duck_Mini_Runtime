@@ -55,6 +55,14 @@ class DuckConfig:
             "phase_frequency_factor_offset", 0.0
         )
 
+        # Speech: URL of the TTS server running on a computer
+        # (scripts/voice_server.py, speech and voice chat), e.g. "http://192.168.50.154:8765".
+        # None turns speech off. tts_voice None uses the server's default.
+        self.voice_server_url = self.json_config.get(
+            "voice_server_url", self.json_config.get("tts_server_url", None)
+        )
+        self.tts_voice = self.json_config.get("tts_voice", None)
+
         expression_features = self.json_config.get("expression_features", {})
 
         self.eyes = expression_features.get("eyes", False)
