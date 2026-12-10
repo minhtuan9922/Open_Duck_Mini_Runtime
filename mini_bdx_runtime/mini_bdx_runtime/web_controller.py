@@ -124,6 +124,8 @@ class WebController:
             def do_GET(self):
                 if self.path in ("/", "/index.html"):
                     self._send(200, page, "text/html; charset=utf-8")
+                elif self.path == "/voices":
+                    self._send(200, json.dumps(controller._voices()).encode())
                 else:
                     self._send(404, b"{}")
 
@@ -144,6 +146,8 @@ class WebController:
                         controller._say(data.get("text"), data.get("mode") == "ask")
                     elif self.path == "/listen":
                         controller._listen(bool(data.get("on")))
+                    elif self.path == "/voice":
+                        controller._set_voice(data.get("voice"))
                     elif self.path == "/interrupt":
                         if controller.voice is not None:
                             controller.voice.interrupt()
@@ -212,6 +216,26 @@ class WebController:
             self.voice.ask_text(text)
         elif self.speech is not None:
             self.speech.say(text[:500])
+
+    def _voices(self):
+        """The server's voices and the one in use, for the page's voice menu."""
+        if self.speech is None:
+            return {"voices": [], "voice": None}
+        health = self.speech.health() or {}
+        return {
+            "voices": health.get("voices", []),
+            "labels": health.get("voice_labels", {}),
+            "voice": self.speech.voice or health.get("voice"),
+        }
+
+    def _set_voice(self, voice):
+        if self.speech is None or not isinstance(voice, str) or not voice:
+            raise ValueError("no speech, or no voice given")
+        try:
+            self.speech.set_voice(voice)
+        except OSError as e:
+            raise ValueError(f"voice server: {e}")
+        self.speech.say("Xin chào, đây là giọng mới của Vịt!")
 
     def _listen(self, on):
         if self.voice is None:

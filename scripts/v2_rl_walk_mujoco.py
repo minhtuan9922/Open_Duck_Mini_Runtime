@@ -166,6 +166,7 @@ class RLWalk:
         if self.duck_config.voice_server_url:
             url = self.duck_config.voice_server_url
             self.speech = Speech(url, self.duck_config.tts_voice)
+            self.speech.restore_voice()  # the voice picked on the page, if any
             if self.speech.health() is None:
                 print(
                     f"Warning: voice server {url} is not answering; "
@@ -189,6 +190,20 @@ class RLWalk:
         Returns how many seconds it takes."""
         print("Voice action:", name, args)
         controller = self.xbox_controller
+        if name == "battery":
+            status = self.battery.status() if self.battery is not None else None
+            if status is None:
+                text = "Vịt chưa đo được pin, để Vịt đứng yên một chút rồi hỏi lại nhé."
+            else:
+                volts = f"{status['voltage']:.1f}".replace(".", ",")
+                text = f"Pin của Vịt còn khoảng {status['percent']} phần trăm, {volts} vôn."
+                if status["hungry"]:
+                    text += " Vịt đang đói, hãy cho Vịt ăn!"
+                elif status["percent"] < 30:
+                    text += " Sắp đói rồi đó."
+            if self.speech is not None:
+                self.speech.say(text)
+            return 4.0
         if name == "move":
             if self.battery is not None and self.battery.hungry:
                 if self.speech is not None:

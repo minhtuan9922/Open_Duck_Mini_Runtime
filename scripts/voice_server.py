@@ -27,6 +27,8 @@ API:
                   "reply", "actions", "audio_b64" (first sentence)}, then
                   {"event": "audio", "audio_b64"} for each next sentence
     POST /chat_text {"text"} -> the same
+    POST /voice   {"voice"} -> the voice for everything from now on (kept in
+                  ~/.config/duck_voice_server.json)
     POST /reset   -> forget the conversation
 
 The OpenAI API key stays on this computer; the robot never sees it.
@@ -54,6 +56,7 @@ from threading import Event, Lock, Thread
 import numpy as np
 import soundfile as sf
 
+VOICE_FILE = os.path.expanduser("~/.config/duck_voice_server.json")
 MAX_TEXT_CHARS = 1000
 MAX_AUDIO_BYTES = 8 * 1024 * 1024  # ~2 min of 16 kHz 32-bit mono
 STT_RATE = 16000
@@ -67,7 +70,8 @@ Câu trả lời của bạn được đọc to qua loa, nên:
 - trả lời ngắn, một đến hai câu, tối đa khoảng 30 từ;
 - chỉ dùng chữ thường, không dùng emoji, ký hiệu, markdown hay danh sách.
 Bạn có thể cử động bằng các công cụ: đi, xoay, bước ngang, nhìn lên xuống trái phải, nghiêng đầu,
-gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật tắt đèn, vẫy ăng-ten.
+gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật tắt đèn, vẫy ăng-ten,
+đọc mức pin (pin là "thức ăn" của vịt: pin yếu là vịt đói).
 Khi đồng ý hãy gật đầu, khi không đồng ý hãy lắc đầu, khi thắc mắc hãy nghiêng đầu.
 Khi người dùng nhờ bạn cử động, hãy gọi công cụ phù hợp và vẫn nói một câu ngắn.
 Khi vui hay được khen, bạn có thể vẫy ăng-ten hoặc phát âm thanh vui.
@@ -160,6 +164,13 @@ TOOLS = [
     },
     {
         "type": "function",
+        "name": "battery",
+        "description": "Đọc to mức pin còn lại của vịt (phần trăm và vôn). Dùng khi được hỏi "
+        "về pin, về việc vịt có đói hay mệt không.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "type": "function",
         "name": "toggle_light",
         "description": "Bật hoặc tắt đèn trên đầu (đổi trạng thái).",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -205,6 +216,9 @@ def _clause_action(cl):
         return re.search(pattern, cl) is not None
 
     side = _side(cl)
+    # battery: "pin còn bao nhiêu", "vịt có đói không"
+    if has(r"\bpin\b") or has(r"\bđói\b"):
+        return {"name": "battery", "args": {}}
     if has(r"\b(dừng|đứng yên|đứng lại|ngừng)\b"):
         return {"name": "stop", "args": {}}
     # eyes
@@ -255,6 +269,8 @@ def _clause_action(cl):
         return {"name": "play_sound", "args": {"name": "happy1"}}
     return None
 
+
+SELF_SPEAKING = {"battery"}  # actions the robot answers out loud by itself
 
 _FILLER = r"((nhé|nha|đi|nào|ơi|vịt|bạn|giúp|mình|với|xem|thử|cái|nữa)\s*)+"
 
@@ -774,11 +790,24 @@ def main():
     t = time.time()
     # fp32 on purpose: int8 needs a CPU with VNNI and garbles audio without it
     tts = Vieneu()
-    voices = [v[1] for v in tts.list_preset_voices()]
+    presets = tts.list_preset_voices()
+    voices = [v[1] for v in presets]
+    # e.g. "⭐ Adam bựa — Nam · Bắc · Phong cách tự nhiên", shown on the robot's page
+    voice_labels = {name: label for label, name in presets}
     if args.voice not in voices:
         raise SystemExit(f"Unknown voice {args.voice!r}. Voices: {', '.join(voices)}")
     tts_rate = getattr(tts, "sample_rate", 48000)
     print(f"  {time.time() - t:.1f}s, voice {args.voice!r}, {tts_rate} Hz")
+    # The voice picked on the robot's page; kept across restarts
+    current = {"voice": args.voice}
+    try:
+        with open(VOICE_FILE) as f:
+            saved = json.load(f).get("voice")
+        if saved in voices:
+            current["voice"] = saved
+            print(f"  voice picked on the page: {saved!r}")
+    except (OSError, ValueError):
+        pass
 
     stt = chat = None
     if not args.no_chat:
@@ -866,17 +895,26 @@ def main():
         then {"event": "audio", ...} for each next sentence, as each is ready."""
         actions = parse_commands(heard)
         if actions is not None:
-            reply = random.choice(_OK_REPLIES)
+            # the robot says its battery level itself: no "Okê" before it
+            reply = "" if all(a["name"] in SELF_SPEAKING for a in actions) else random.choice(_OK_REPLIES)
         else:
             reply, actions = chat.reply(heard)
         # Emoji and symbols would be read out oddly or garble the TTS
         reply = re.sub(r"[^\w\s.,!?;:'\"()%-]", "", reply)
         reply = re.sub(r"\s+", " ", reply).strip()
-        if actions and not reply:
+        if actions and all(a["name"] in SELF_SPEAKING for a in actions):
+            reply = ""  # the robot speaks for these: nothing to synthesize
+        elif actions and not reply:
             reply = "Okê nè!"  # small models often act without saying anything
         elif not reply:
             reply = "Hả, bạn nói lại được không?"
         t2 = time.time()
+        if not reply:
+            emit({"event": "answer", "heard": heard, "reply": "", "actions": actions,
+                  "audio_b64": "", "parts": 0})
+            print(f"STT {t1 - t0:.1f}s, chat {t2 - t1:.1f}s | heard {heard!r} -> "
+                  f"{[a['name'] for a in actions]} (the robot speaks)")
+            return
         spoken["reply"] = reply
         cancel.clear()
         pieces = split_sentences(reply[:MAX_TEXT_CHARS])
@@ -885,7 +923,7 @@ def main():
             if cancel.is_set():
                 print(f"Interrupted: {len(pieces) - i} of {len(pieces)} parts not synthesized")
                 break
-            wav, _ = synthesize(piece, args.voice)
+            wav, _ = synthesize(piece, current["voice"])
             audio_b64 = base64.b64encode(wav).decode()
             if i == 0:
                 t_first = time.time()
@@ -943,8 +981,9 @@ def main():
                     200,
                     {
                         "ok": True,
-                        "voice": args.voice,
+                        "voice": current["voice"],
                         "voices": voices,
+                        "voice_labels": voice_labels,
                         "chat": chat.name if chat else None,
                     },
                 )
@@ -959,6 +998,20 @@ def main():
                     self._chat()
                 elif self.path == "/chat_text":
                     self._chat(typed=True)
+                elif self.path == "/voice":  # the voice for everything from now on
+                    data = json.loads(self._body(4096) or b"{}")
+                    voice = data.get("voice")
+                    if voice not in voices:
+                        raise ValueError(f"unknown voice {voice!r}")
+                    current["voice"] = voice
+                    try:
+                        os.makedirs(os.path.dirname(VOICE_FILE), exist_ok=True)
+                        with open(VOICE_FILE, "w") as f:
+                            json.dump({"voice": voice}, f, ensure_ascii=False)
+                    except OSError as e:
+                        print("Could not save the voice:", e)
+                    print(f"Voice: {voice!r}")
+                    self._json(200, {"ok": True, "voice": voice})
                 elif self.path == "/interrupt":  # no lock: it must get through at once
                     cancel.set()
                     self._json(200, {"ok": True})
@@ -977,7 +1030,7 @@ def main():
         def _tts(self):
             data = json.loads(self._body(16384) or b"{}")
             text = str(data.get("text", "")).strip()[:MAX_TEXT_CHARS]
-            voice = data.get("voice") or args.voice
+            voice = data.get("voice") or current["voice"]
             if not text:
                 raise ValueError("empty text")
             if voice not in voices:
@@ -1013,9 +1066,17 @@ def main():
                     return
                 self._stream_answer(heard, t0, t1)
 
-    wake_wav = b""
+    wake_wavs = {}  # "Vịt đang nghe ạ!" in each voice, made once
+
+    def wake_wav():
+        voice = current["voice"]
+        if voice not in wake_wavs:
+            with lock:
+                wake_wavs[voice] = synthesize(WAKE_REPLY, voice)[0]
+        return wake_wavs[voice]
+
     if chat is not None:
-        wake_wav, _ = synthesize(WAKE_REPLY, args.voice)
+        wake_wav()
 
     class StreamHandler(socketserver.BaseRequestHandler):
         """One robot's always-on mic: waits for its name, then for a request."""
@@ -1159,7 +1220,7 @@ def main():
                 not rest or (len(re.findall(r"\w+", rest)) < 2 and parse_commands(rest) is None)
             ):
                 print(f"Stream: woke up ({text!r}, STT {t1 - t0:.1f}s)")
-                self.send({"event": "wake", "audio_b64": base64.b64encode(wake_wav).decode()})
+                self.send({"event": "wake", "audio_b64": base64.b64encode(wake_wav()).decode()})
                 self.busy_until = time.time()  # what came meanwhile was before the answer
                 self.segmenter.reset()
                 self.state = "listening"

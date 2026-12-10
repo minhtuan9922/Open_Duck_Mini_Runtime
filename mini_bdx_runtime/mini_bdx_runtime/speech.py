@@ -12,13 +12,16 @@ aplay otherwise.
 
 import io
 import json
+import os
 import queue
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from threading import Thread
 
+VOICE_FILE = os.path.expanduser("~/.duck_voice.json")  # the voice picked on the page
 MAX_QUEUE = 10  # older requests are dropped rather than piling up (a reply comes in sentences)
 
 
@@ -71,6 +74,46 @@ class Speech:
                 playing.stop()
         except Exception:
             pass
+
+    def restore_voice(self):
+        """Use the voice picked on the page last time, if any, and tell the
+        server (in the background: it may not be up yet)."""
+        try:
+            with open(VOICE_FILE) as f:
+                voice = json.load(f).get("voice")
+        except (OSError, ValueError):
+            return
+        if voice:
+            self.voice = voice
+            Thread(target=self._tell_server, args=(voice,), daemon=True).start()
+
+    def set_voice(self, voice):
+        """Speak with another of the server's voices from now on, the chat
+        answers too. Raises OSError/ValueError if the server refuses it."""
+        self._tell_server(voice, retries=1)
+        self.voice = voice
+        try:
+            with open(VOICE_FILE, "w") as f:
+                json.dump({"voice": voice}, f, ensure_ascii=False)
+        except OSError as e:
+            print("Speech: could not save the voice:", e)
+
+    def _tell_server(self, voice, retries=20):
+        for i in range(retries):
+            try:
+                req = urllib.request.Request(
+                    self.server_url + "/voice",
+                    data=json.dumps({"voice": voice}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                urllib.request.urlopen(req, timeout=5).close()
+                return
+            except urllib.error.HTTPError:
+                raise ValueError(f"the server does not know the voice {voice!r}")
+            except OSError:
+                if i + 1 == retries:
+                    raise
+                time.sleep(15)
 
     def health(self):
         """The server's /health answer, or None if it can't be reached."""

@@ -75,6 +75,11 @@
     border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; user-select: text; -webkit-user-select: text;
   }
   .say button { padding: 8px 12px; }
+  #voiceSel {
+    display: none; flex: 1 1 100%; font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+  }
+  #voiceSel.avail { display: block; }
   #askBtn { display: none; }
   #askBtn.avail { display: block; }
   #talkBtn { display: none; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -88,8 +93,25 @@
   #wakeBtn.avail { display: block; }
   #voiceInfo { display: none; }
   #voiceInfo.on { display: block; }
-  .keyhelp { display: none; }
-  @media (hover: hover) and (pointer: fine) { .keyhelp { display: block; } }
+  #helpBtn {
+    width: 24px; height: 24px; padding: 0; border-radius: 50%; flex: none;
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    font: 600 13px/1 system-ui, sans-serif; cursor: pointer;
+  }
+  #helpBtn:hover { color: var(--text); border-color: var(--muted); }
+  #help {
+    width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 18px; user-select: text; -webkit-user-select: text;
+  }
+  #help::backdrop { background: rgba(0, 0, 0, 0.55); }
+  #help h2 { font-size: 16px; margin: 0 0 4px; }
+  #help h3 { font-size: 13px; margin: 14px 0 6px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; }
+  #help table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #help td { padding: 3px 0; vertical-align: top; }
+  #help td:first-child { white-space: nowrap; padding-right: 12px; width: 1%; }
+  #help p { font-size: 13px; color: var(--muted); margin: 4px 0; }
+  #help .close { float: right; }
   kbd { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 
   .sliders { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px 10px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -137,8 +159,57 @@
 <body>
   <header>
     <h1>Duck Control</h1>
-    <div class="status"><span id="battery" title="Pin (đo khi vịt đứng yên)"></span><span id="statusText">Connecting…</span><span class="dot" id="dot"></span></div>
+    <div class="status"><span id="battery" title="Pin (đo khi vịt đứng yên)"></span><span id="statusText">Connecting…</span><span class="dot" id="dot"></span><button id="helpBtn" type="button" title="Hướng dẫn (phím ?)" aria-label="Hướng dẫn">?</button></div>
   </header>
+
+  <dialog id="help" aria-labelledby="helpTitle">
+    <button class="close" type="button" id="helpClose" aria-label="Đóng">✕</button>
+    <h2 id="helpTitle">Hướng dẫn</h2>
+    <p>Trên điện thoại dùng hai cần điều khiển và các nút; trên máy tính dùng bàn phím.</p>
+
+    <h3>Đi lại</h3>
+    <table>
+      <tr><td><kbd>W</kbd> <kbd>S</kbd></td><td>đi tới / lùi</td></tr>
+      <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>xoay trái / phải</td></tr>
+      <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>bước ngang trái / phải</td></tr>
+      <tr><td><kbd>Shift</kbd> (giữ)</td><td>đi nhanh (Sprint)</td></tr>
+      <tr><td><kbd>Space</kbd></td><td>tạm dừng / chạy tiếp (Pause)</td></tr>
+      <tr><td><kbd>-</kbd> <kbd>=</kbd></td><td>giảm / tăng nhịp bước (Freq)</td></tr>
+    </table>
+
+    <h3>Đầu, mắt, đèn, âm thanh</h3>
+    <table>
+      <tr><td><kbd>H</kbd></td><td>chế độ đầu: vịt đứng yên, cần trái và W/S cúi–ngửa, A/D quay, Q/E nghiêng</td></tr>
+      <tr><td><kbd>1</kbd> <kbd>2</kbd></td><td>bật / tắt mắt trái, mắt phải</td></tr>
+      <tr><td><kbd>L</kbd></td><td>bật / tắt đèn</td></tr>
+      <tr><td><kbd>M</kbd></td><td>phát âm thanh</td></tr>
+    </table>
+
+    <h3>Nói chuyện với vịt</h3>
+    <table>
+      <tr><td>Ô chữ + <b>Hỏi</b> (<kbd>Enter</kbd>)</td><td>hỏi hoặc ra lệnh bằng chữ, vịt trả lời và làm theo</td></tr>
+      <tr><td><b>Nói</b></td><td>vịt đọc nguyên văn câu trong ô chữ</td></tr>
+      <tr><td><b>🗣 Giọng</b></td><td>chọn giọng đọc của vịt (nữ / nam, miền, phong cách; ⭐ là giọng được khuyên dùng); vịt nói thử một câu bằng giọng mới, giọng được nhớ cả khi khởi động lại</td></tr>
+      <tr><td><b>🎤 Giữ để nói</b> (giữ <kbd>V</kbd>)</td><td>giữ trong lúc nói, thả ra để gửi</td></tr>
+      <tr><td><b>👂 Gọi tên</b></td><td>nghe liên tục: gọi “Vịt ơi” rồi nói yêu cầu, hoặc “Vịt ơi, gật đầu” một lần; sau khi trả lời vịt nghe tiếp 8 giây</td></tr>
+      <tr><td><b>⏹ Ngắt</b> (<kbd>Esc</kbd>)</td><td>thôi nói, bỏ phần trả lời còn lại và dừng cử động; khi đang gọi tên, nói “dừng lại” cũng được</td></tr>
+    </table>
+
+    <h3>Lệnh nói hoặc gõ</h3>
+    <table>
+      <tr><td>Đi lại</td><td>“đi tới hai giây”, “lùi lại”, “quay trái”, “bước sang phải”, “dừng lại”</td></tr>
+      <tr><td>Đầu</td><td>“gật đầu”, “lắc đầu”, “nghiêng đầu”, “nhìn trái / phải / lên / xuống”, “nhìn thẳng”</td></tr>
+      <tr><td>Mắt</td><td>“chớp mắt”, “nháy mắt trái”, “nhắm mắt”, “mở mắt”</td></tr>
+      <tr><td>Khác</td><td>“bật đèn”, “vẫy ăng-ten”, “kêu bíp”</td></tr>
+      <tr><td>Pin</td><td>“pin còn bao nhiêu”, “vịt có đói không”</td></tr>
+      <tr><td>Nối lệnh</td><td>“nhìn trái rồi gật đầu rồi chớp mắt”</td></tr>
+    </table>
+    <p>Câu khác (“bạn tên gì?”, “kể chuyện đi”) được trả lời bằng Claude.</p>
+
+    <h3>Pin</h3>
+    <p>🔋 cạnh trạng thái kết nối: điện áp và phần trăm, đo khi vịt đứng yên. Dưới 7,0 V vịt “đói”:
+      không đi được nữa và nhắc “hãy cho Vịt ăn!” cho tới khi được sạc.</p>
+  </dialog>
 
   <div class="readouts">
     <div class="readout" id="readout">fwd 0.00 · side 0.00 · turn 0.00</div>
@@ -167,13 +238,8 @@
         <button id="headMode" class="wide">Đầu</button>
       </div>
       <div class="readout" id="freqInfo">Freq offset –</div>
-      <div class="readout keyhelp">
-        <kbd>W</kbd><kbd>S</kbd> tới/lùi · <kbd>A</kbd><kbd>D</kbd> xoay · <kbd>Q</kbd><kbd>E</kbd> ngang ·
-        <kbd>Shift</kbd> sprint · <kbd>Space</kbd> pause · <kbd>-</kbd><kbd>=</kbd> freq ·
-        <kbd>M</kbd> sound · <kbd>L</kbd> light · <kbd>1</kbd><kbd>2</kbd> mắt ·
-        <kbd>H</kbd> đầu (W/S cúi-ngửa · A/D quay · Q/E nghiêng) · giữ <kbd>V</kbd> để nói chuyện
-      </div>
       <form class="say" id="sayForm" autocomplete="off">
+        <select id="voiceSel" title="Giọng đọc của vịt" aria-label="Giọng đọc"></select>
         <input id="sayText" maxlength="500" placeholder="Câu cho robot nói…" enterkeyhint="send">
         <!-- The first submit button is what Enter does: ask, when the chat is there -->
         <button id="askBtn" type="submit" value="ask" title="Hỏi vịt: trả lời và làm theo lệnh (Enter)">Hỏi</button>
@@ -352,6 +418,63 @@
     fetch("/wake", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ on }) }).then(r => r.json()).then(applyStatus).catch(() => {});
   });
+  // Voice: the server's voices; picking one makes the robot say a sentence in it
+  const voiceSel = document.getElementById("voiceSel");
+  let voicesLoaded = false;
+  function loadVoices() {
+    fetch("/voices").then(r => r.json()).then(v => {
+      if (!v.voices || !v.voices.length) return;
+      // Labels look like "⭐ Thùy Dung — Nữ · Nam · Phong cách tin tức":
+      // gender · region · style; ⭐ marks the server's recommended voices
+      const groups = { "Nữ": [], "Nam": [], "": [] };
+      for (const name of v.voices) {
+        const label = (v.labels || {})[name] || "";
+        const star = label.startsWith("⭐") ? " ⭐" : "";
+        const [gender = "", region = "", style = ""] = (label.split("—")[1] || "").split("·").map(x => x.trim());
+        const desc = [region && "miền " + region,
+                      style.replace(/^(Phong cách|Giọng đọc)\s*/i, "")].filter(Boolean).join(" · ");
+        const o = document.createElement("option");
+        o.value = name;
+        o.textContent = name + (desc ? " · " + desc : "") + star;
+        o.title = label.replace(/^⭐\s*/, "");
+        (groups[gender] || groups[""]).push(o);
+      }
+      voiceSel.replaceChildren(...[["Nữ", "Giọng nữ"], ["Nam", "Giọng nam"], ["", "Khác"]]
+        .filter(([k]) => groups[k].length)
+        .map(([k, title]) => {
+          const g = document.createElement("optgroup");
+          g.label = title;
+          g.append(...groups[k]);
+          return g;
+        }));
+      voiceSel.value = v.voice;
+      voiceSel.classList.add("avail");
+      voicesLoaded = true;
+    }).catch(() => {});
+  }
+  voiceSel.addEventListener("change", () => {
+    const voice = voiceSel.value;
+    voiceSel.disabled = true;
+    fetch("/voice", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice }) })
+      .then(r => { if (!r.ok) throw new Error(); return r.json(); })
+      .then(applyStatus)
+      .catch(() => loadVoices())  // refused: show the voice really in use
+      .finally(() => { voiceSel.disabled = false; voiceSel.blur(); });
+  });
+
+  // Help: the "?" button (or the ? key) opens it; Esc, ✕ or a click outside closes it
+  const help = document.getElementById("help");
+  document.getElementById("helpBtn").addEventListener("click", () => help.showModal());
+  document.getElementById("helpClose").addEventListener("click", () => help.close());
+  help.addEventListener("click", e => { if (e.target === help) help.close(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "?" && !help.open && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      help.showModal();
+    }
+  });
+
   // Stop talking (and moving): drops the rest of a long answer
   const stopTalkBtn = document.getElementById("stopTalkBtn");
   function interrupt() {
@@ -360,9 +483,10 @@
   }
   stopTalkBtn.addEventListener("click", interrupt);
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && stopTalkBtn.classList.contains("avail")) interrupt();
+    if (e.key === "Escape" && !help.open && stopTalkBtn.classList.contains("avail")) interrupt();
   });
   function showVoice(v) {
+    if (v && !voicesLoaded) { voicesLoaded = true; loadVoices(); }
     stopTalkBtn.classList.toggle("avail", !!v && (v.state === "speaking" || v.state === "thinking"));
     talkBtn.classList.toggle("avail", !!v);
     askBtn.classList.toggle("avail", !!v);
@@ -480,8 +604,9 @@
   const isShift = code => code === "ShiftLeft" || code === "ShiftRight";
   window.addEventListener("keydown", e => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (help.open) return;  // keys do not drive the robot while the help is open
     // Let the antenna sliders keep their arrow keys
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const code = e.code;
     if (MOVE_KEYS[code]) {
       e.preventDefault();
