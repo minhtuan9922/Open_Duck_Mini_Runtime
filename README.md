@@ -234,3 +234,63 @@ You can try the page without the robot moving with `python3 mini_bdx_runtime/min
 ### No controller
 
 Use `--controller none` to run the walk with no controller at all (the duck walks in place, there is no pause button).
+
+## Talk to the duck (optional)
+
+The duck can listen, answer out loud in Vietnamese and act on what you say ("đi tới hai giây", "gật đầu", "bật đèn"…). The Pi Zero 2W is too small for speech models, so a computer on the same network runs `scripts/voice_server.py`:
+
+```
+robot mic -> Whisper (speech to text) -> chat model (reply + robot actions) -> VieNeu-TTS -> robot speaker
+```
+
+### On the computer
+
+CPU only is fine (tested on a 4-core i3, no GPU).
+
+```bash
+uv venv ~/.virtualenvs/vieneu --python 3.11
+VIRTUAL_ENV=~/.virtualenvs/vieneu uv pip install vieneu faster-whisper openai
+cd scripts
+~/.virtualenvs/vieneu/bin/python voice_server.py --claude haiku
+```
+
+- `--claude haiku` answers with Claude through the logged-in [Claude Code](https://claude.com/claude-code) CLI (`claude` must be installed and logged in on this computer; no API key needed).
+- If Claude does not answer, at startup or later, the server starts a local backup: `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp) with a Qwen 2.5 3B GGUF model. Set their paths with `--llama-server` and `--llama-model` (defaults: `~/llama.cpp/llama-b13132/llama-server` and `~/models/qwen2.5-3b-instruct-q4_k_m.gguf`). If either file is missing, there is no backup.
+- Or use OpenAI instead: `OPENAI_API_KEY=... voice_server.py --model <model>`. The key stays on the computer, the robot never sees it.
+- Ports: 8765 (HTTP) and 8766 (the robot's always-on mic for "Vịt ơi"). `--voice` sets the default voice, `--whisper` the Whisper model size.
+
+Long answers are split into sentences: the duck starts speaking the first one while the next ones are still being made.
+
+> There is no authentication: only run the server on a network you trust.
+
+### On the robot
+
+Add the server address to `duck_config.json`, then run the walk with `--controller web`:
+
+```json
+"voice_server_url": "http://<computer ip>:8765",
+"tts_voice": null
+```
+
+`tts_voice` is the starting voice (`null`: the server's default). The robot records with the mic `plughw:CARD=sndrpigooglevoi` (`MIC_DEVICE` in `voice_chat.py`).
+
+### On the web page
+
+| Control | What it does |
+|---|---|
+| **Hỏi** (Enter) | ask the duck the typed text; it answers and does what was asked |
+| **Nói** | the duck reads the typed text out loud |
+| **🎤 Giữ để nói** (hold V) | talk while holding, the duck answers when you let go |
+| **👂 Gọi tên** | always listening: say "Vịt ơi", then your request |
+| **⏹ Ngắt** (Esc) or say "dừng lại" | stop talking (the rest of the answer is dropped) and stop moving |
+| **🗣 voice menu** | pick the duck's voice, grouped by gender with region and style (⭐ recommended); remembered on both sides after a restart |
+| **?** (next to the connection status) | help: every key and button, and the voice commands |
+
+Without the voice server (computer off, server stopped, network down), the duck still walks and the page still drives it: only the talk controls stop working. The page checks the server every 5 s, greys them out with a message while it is away and turns them back on by itself when it returns. A sentence that could not be spoken is reported on the page.
+
+## Battery
+
+When the duck has been standing still for 2 s, it reads the battery voltage from servos 12, 22 and 31 (every 30 s; the voltage sags while walking). The page shows it next to the connection status, as volts and an estimated percentage for a 2S 18650 pack.
+
+- Below 7.0 V (twice in a row) the duck is "hungry": it says "Vịt đang đói, hãy cho Vịt ăn!", the battery turns red on the page and walking is disabled until the battery is back above 7.4 V. Head, sounds and lights still work.
+- Ask "pin còn bao nhiêu" (by voice or typed with **Hỏi**) to hear the level.
