@@ -127,6 +127,10 @@ class RLWalk:
 
         self.last_antenna_target = None  # last (left, right) antenna command written
 
+        # Head mode (web "Đầu" button, Xbox Y): the robot stands still and only
+        # the head moves. Set to (start leg targets, start time) while active.
+        self.head_hold = None
+
         # Optional expression features
         self.eyes = None
         if self.duck_config.eyes:
@@ -221,6 +225,43 @@ class RLWalk:
 
         return freq
 
+    HEAD_HOLD_BLEND_S = 0.6  # time to bring the legs to the standing pose
+
+    def hold_head_pose(self, t):
+        """One control step of head mode: legs ease into the standing pose and
+        stay there, the head follows the controller's offsets. Returns False if
+        the motors stopped answering."""
+        if self.head_hold is None:
+            print("HEAD MODE: standing still")
+            self.head_hold = (np.array(self.motor_targets, dtype=float), t)
+        start_targets, t0 = self.head_hold
+        alpha = min(1.0, (t - t0) / self.HEAD_HOLD_BLEND_S)
+        targets = (1 - alpha) * start_targets + alpha * np.array(self.init_pos)
+        targets[5:9] = np.array(self.init_pos)[5:9] + np.array(self.last_commands[3:])
+        self.motor_targets = targets
+        try:
+            self.hwi.set_position_all(
+                make_action_dict(targets, list(self.hwi.joints.keys()))
+            )
+        except OSError as e:
+            print("Motor write failed:", e)
+            return False
+        time.sleep(max(0, 1 / self.control_freq - (time.time() - t)))
+        return True
+
+    def leave_head_mode(self):
+        """Restart the policy as at start-up: standing pose, empty history."""
+        print("HEAD MODE: walking again")
+        self.head_hold = None
+        self.motor_targets = np.array(self.init_pos.copy())
+        self.prev_motor_targets = np.array(self.init_pos.copy())
+        self.last_action = np.zeros(self.num_dofs)
+        self.last_last_action = np.zeros(self.num_dofs)
+        self.last_last_last_action = np.zeros(self.num_dofs)
+        self.imitation_i = 0
+        if self.action_filter is not None:
+            self.action_filter.last_action = np.array(self.init_pos.copy())
+
     def run(self):
         i = 0
         comm_failures = 0
@@ -291,6 +332,18 @@ class RLWalk:
                 if self.paused:
                     time.sleep(0.1)
                     continue
+
+                if self.commands and getattr(
+                    self.xbox_controller, "head_control_mode", False
+                ):
+                    # Stepping in place with the head off-centre makes the body
+                    # turn, so in head mode the policy stops and the legs hold
+                    # the standing pose.
+                    if not self.hold_head_pose(t):
+                        break
+                    continue
+                if self.head_hold is not None:
+                    self.leave_head_mode()
 
                 obs = self.get_obs()
                 if obs is None:

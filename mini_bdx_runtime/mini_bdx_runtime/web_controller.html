@@ -64,6 +64,7 @@
   }
   button:active, button.on { background: #2c313a; border-color: var(--accent); color: var(--accent); }
   button.wide { grid-column: span 2; }
+  button:disabled { opacity: .4; }
   #pause.paused { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
 
   .keyhelp { display: none; }
@@ -125,11 +126,11 @@
 
   <div class="main">
     <div class="pad" id="movePad">
-      <div class="label">Move</div>
+      <div class="label" id="moveLabel">Move</div>
       <div class="stick" id="moveStick"><div class="knob"></div></div>
     </div>
     <div class="pad" id="turnPad">
-      <div class="label">Turn</div>
+      <div class="label" id="turnLabel">Turn</div>
       <div class="stick horizontal" id="turnStick"><div class="knob"></div></div>
     </div>
     <div class="controls">
@@ -140,14 +141,16 @@
         <button data-press="dpad_up">Freq +</button>
         <button data-press="B">Sound</button>
         <button data-press="X">Light</button>
-        <button id="eyeLeft" class="wide" data-eye="left">Mắt trái</button>
-        <button id="eyeRight" class="wide" data-eye="right">Mắt phải</button>
+        <button id="eyeLeft" data-eye="left">Mắt T</button>
+        <button id="eyeRight" data-eye="right">Mắt P</button>
+        <button id="headMode" class="wide">Đầu</button>
       </div>
       <div class="readout" id="freqInfo">Freq offset –</div>
       <div class="readout keyhelp">
         <kbd>W</kbd><kbd>S</kbd> tới/lùi · <kbd>A</kbd><kbd>D</kbd> xoay · <kbd>Q</kbd><kbd>E</kbd> ngang ·
         <kbd>Shift</kbd> sprint · <kbd>Space</kbd> pause · <kbd>-</kbd><kbd>=</kbd> freq ·
-        <kbd>M</kbd> sound · <kbd>L</kbd> light · <kbd>1</kbd><kbd>2</kbd> mắt
+        <kbd>M</kbd> sound · <kbd>L</kbd> light · <kbd>1</kbd><kbd>2</kbd> mắt ·
+        <kbd>H</kbd> đầu (W/S cúi-ngửa · A/D quay · Q/E nghiêng)
       </div>
       <div class="sliders">
         <!-- The walk script drives the left antenna from rt and the right one from lt -->
@@ -159,9 +162,17 @@
 
 <script>
 (() => {
-  const state = { move_x: 0, move_y: 0, turn: 0, sprint: false, lt: 0, rt: 0 };
-  // Speed limits [min, max]; replaced by the robot's values from the first status reply
-  let ranges = { x: [-0.15, 0.15], y: [-0.2, 0.2], yaw: [-1.0, 1.0] };
+  const state = {
+    move_x: 0, move_y: 0, turn: 0, sprint: false, lt: 0, rt: 0,
+    // Head mode: the sticks and movement keys move the head, the robot steps in place
+    head_mode: false, head_pitch: 0, head_yaw: 0, head_roll: 0,
+  };
+  // Limits [min, max] (m/s, rad/s, rad); replaced by the robot's values from the first status reply
+  let ranges = {
+    x: [-0.15, 0.15], y: [-0.2, 0.2], yaw: [-1.0, 1.0],
+    head_pitch: [-0.3, 0.78], head_yaw: [-0.5, 0.5], head_roll: [-0.5, 0.5],
+  };
+  const DEG = 180 / Math.PI;
   // Same mapping as _scale() in web_controller.py (asymmetric ranges allowed)
   const scale = (v, r) => v * (v >= 0 ? Math.abs(r[1]) : Math.abs(r[0]));
 
@@ -208,18 +219,24 @@
   }
 
   const resetMove = makeStick(document.getElementById("moveStick"), "xy", (nx, ny) => {
-    state.move_x = ny;   // up = forward
-    state.move_y = -nx;  // left = +y
+    if (state.head_mode) {
+      state.head_pitch = ny;  // up = look up
+      state.head_yaw = -nx;   // left = look left
+    } else {
+      state.move_x = ny;   // up = forward
+      state.move_y = -nx;  // left = +y
+    }
     send();
   });
   const resetTurn = makeStick(document.getElementById("turnStick"), "x", nx => {
-    state.turn = -nx;    // left = turn left (+yaw)
+    if (state.head_mode) state.head_roll = -nx;  // left = tilt left
+    else state.turn = -nx;    // left = turn left (+yaw)
     send();
   });
 
   // Sprint: active while held
   const sprintBtn = document.getElementById("sprint");
-  const setSprint = on => { state.sprint = on; sprintBtn.classList.toggle("on", on); send(); };
+  const setSprint = on => { state.sprint = on && !state.head_mode; sprintBtn.classList.toggle("on", state.sprint); send(); };
   sprintBtn.addEventListener("pointerdown", e => { sprintBtn.setPointerCapture(e.pointerId); setSprint(true); });
   for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) sprintBtn.addEventListener(t, () => setSprint(false));
 
@@ -239,6 +256,22 @@
     });
   });
 
+  // Head mode toggle. Everything goes back to zero on a switch, so a stick or key
+  // held across it doesn't carry over (a walk command must never become a head one).
+  const headBtn = document.getElementById("headMode");
+  function setHeadMode(on) {
+    held.clear();
+    for (const k of ["move_x", "move_y", "turn", "head_pitch", "head_yaw", "head_roll"]) state[k] = 0;
+    resetMove(); resetTurn(); setSprint(false);
+    state.head_mode = on;
+    headBtn.classList.toggle("on", on);
+    sprintBtn.disabled = on;
+    document.getElementById("moveLabel").textContent = on ? "Đầu: quay · cúi/ngửa" : "Move";
+    document.getElementById("turnLabel").textContent = on ? "Đầu: nghiêng" : "Turn";
+    send();
+  }
+  headBtn.addEventListener("click", () => setHeadMode(!state.head_mode));
+
   for (const id of ["lt", "rt"]) {
     document.getElementById(id).addEventListener("input", e => { state[id] = parseFloat(e.target.value); send(); });
   }
@@ -250,6 +283,12 @@
   const readout = document.getElementById("readout");
   const speed = document.getElementById("speed");
   function showCommand() {
+    if (state.head_mode) {
+      readout.textContent = `head pitch ${state.head_pitch.toFixed(2)} · yaw ${state.head_yaw.toFixed(2)} · roll ${state.head_roll.toFixed(2)}`;
+      speed.textContent = `${(scale(state.head_pitch, ranges.head_pitch) * DEG).toFixed(0)}° · ` +
+        `${(scale(state.head_yaw, ranges.head_yaw) * DEG).toFixed(0)}° · ${(scale(state.head_roll, ranges.head_roll) * DEG).toFixed(0)}°`;
+      return;
+    }
     readout.textContent = `fwd ${state.move_x.toFixed(2)} · side ${state.move_y.toFixed(2)} · turn ${state.turn.toFixed(2)}`;
     speed.textContent = `${scale(state.move_x, ranges.x).toFixed(3)} m/s · ` +
       `${scale(state.move_y, ranges.y).toFixed(3)} m/s · ${scale(state.turn, ranges.yaw).toFixed(2)} rad/s`;
@@ -259,7 +298,7 @@
 
   function applyStatus(s) {
     if (!s) return;
-    if (s.ranges && s.ranges.x && s.ranges.y && s.ranges.yaw) { ranges = s.ranges; showCommand(); }
+    if (s.ranges && s.ranges.x && s.ranges.y && s.ranges.yaw) { ranges = { ...ranges, ...s.ranges }; showCommand(); }
     if (s.paused === true || s.paused === false) {
       pauseBtn.classList.toggle("paused", s.paused);
       pauseBtn.textContent = s.paused ? "Resume" : "Pause";
@@ -300,12 +339,18 @@
   const PRESS_KEYS = {
     Space: "pause", Minus: '[data-press="dpad_down"]', Equal: '[data-press="dpad_up"]',
     KeyM: '[data-press="B"]', KeyL: '[data-press="X"]', Digit1: "eyeLeft", Digit2: "eyeRight",
+    KeyH: "headMode",
   };
   const held = new Set();
+  // In head mode the same keys move the head: forward/back = look up/down, turn = look left/right,
+  // strafe = tilt left/right
+  const HEAD_AXIS = { move_x: "head_pitch", turn: "head_yaw", move_y: "head_roll" };
   function applyKeys() {
     const v = { move_x: 0, move_y: 0, turn: 0 };
     for (const code of held) if (MOVE_KEYS[code]) { const [axis, d] = MOVE_KEYS[code]; v[axis] += d; }
-    for (const axis in v) state[axis] = Math.max(-1, Math.min(1, v[axis]));
+    for (const axis in v) {
+      state[state.head_mode ? HEAD_AXIS[axis] : axis] = Math.max(-1, Math.min(1, v[axis]));
+    }
     send();
   }
   function releaseKeys() {
@@ -322,7 +367,9 @@
     const code = e.code;
     if (MOVE_KEYS[code]) {
       e.preventDefault();
-      if (!held.has(code)) { held.add(code); applyKeys(); }
+      // Auto-repeat of a key held across a mode switch must not start a new command:
+      // only a fresh press counts
+      if (!held.has(code) && !e.repeat) { held.add(code); applyKeys(); }
     } else if (isShift(code)) {
       e.preventDefault();
       if (!state.sprint) setSprint(true);

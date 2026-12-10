@@ -22,11 +22,31 @@ from threading import Lock, Thread
 import numpy as np
 
 from mini_bdx_runtime.buttons import Buttons
-from mini_bdx_runtime.xbox_controller import X_RANGE, Y_RANGE, YAW_RANGE
+from mini_bdx_runtime.xbox_controller import (
+    HEAD_PITCH_RANGE,
+    HEAD_ROLL_RANGE,
+    HEAD_YAW_RANGE,
+    X_RANGE,
+    Y_RANGE,
+    YAW_RANGE,
+)
 
 WATCHDOG_S = 0.5
+# Head offsets (rad) change at most this fast, so a key press or a stick flick
+# doesn't snap the head. The head servos are soft (low kp), but this is gentler.
+HEAD_RATE_RAD_S = 1.5
+# Sign from the page's convention (stick/key up = look up, left = look/tilt left)
+# to the joint's. Flip one if the head moves the wrong way.
+HEAD_PITCH_SIGN = -1.0  # checked on the robot: the joint's + is look down
+HEAD_YAW_SIGN = 1.0
+HEAD_ROLL_SIGN = 1.0
 PAGE_PATH = Path(__file__).with_name("web_controller.html")
 VALID_PRESSES = {"A", "B", "X", "dpad_up", "dpad_down"}
+
+
+def _page_range(joint_range, sign):
+    """A joint range [min, max] seen from the page's side of a +-1 sign flip."""
+    return list(joint_range) if sign > 0 else [-joint_range[1], -joint_range[0]]
 
 
 def _scale(value, value_range):
@@ -55,6 +75,14 @@ class WebController:
         self.move_y = 0.0  # left +
         self.turn = 0.0  # turn left +
         self.sprint = False
+        # Head mode, like the Xbox controller's Y mode: the sticks move the head
+        # and the robot only steps in place
+        self.head_mode = False
+        self.head_pitch = 0.0  # look up +
+        self.head_yaw = 0.0  # look left +
+        self.head_roll = 0.0  # tilt left +
+        self.head_out = np.zeros(3)  # rate-limited offsets sent to the robot (rad)
+        self.head_out_time = None
         self.left_trigger = 0.0
         self.right_trigger = 0.0
         self.paused_hint = None  # last pause state reported to the page
@@ -127,9 +155,15 @@ class WebController:
         left_trigger = num("lt", 0.0, 1.0)
         right_trigger = num("rt", 0.0, 1.0)
         sprint = bool(data.get("sprint", False))
+        head_mode = bool(data.get("head_mode", False))
+        head_pitch = num("head_pitch", -1.0, 1.0)
+        head_yaw = num("head_yaw", -1.0, 1.0)
+        head_roll = num("head_roll", -1.0, 1.0)
 
         with self.lock:
             self.move_x, self.move_y, self.turn = move_x, move_y, turn
+            self.head_mode = head_mode
+            self.head_pitch, self.head_yaw, self.head_roll = head_pitch, head_yaw, head_roll
             self.left_trigger, self.right_trigger = left_trigger, right_trigger
             self.sprint = sprint
             self.last_state_time = time.time()
@@ -153,12 +187,28 @@ class WebController:
             "eyes": eyes,
             "freq_offset": self.freq_offset_hint,
             # Speed limits the -1..1 stick values are scaled to, so the page can show real units
-            "ranges": {"x": X_RANGE, "y": Y_RANGE, "yaw": YAW_RANGE},
+            "ranges": {
+                "x": X_RANGE,
+                "y": Y_RANGE,
+                "yaw": YAW_RANGE,
+                # in the page's convention (up/left = +), so it can show real angles
+                "head_pitch": _page_range(HEAD_PITCH_RANGE, HEAD_PITCH_SIGN),
+                "head_yaw": _page_range(HEAD_YAW_RANGE, HEAD_YAW_SIGN),
+                "head_roll": _page_range(HEAD_ROLL_RANGE, HEAD_ROLL_SIGN),
+            },
         }
 
     def set_paused(self, paused):
         """Optional: lets the page show whether the walk is paused."""
         self.paused_hint = paused
+
+    @property
+    def head_control_mode(self):
+        """Same name as XBoxController's: the walk script stands still while it
+        is True. It stays True if the page goes quiet, so a lost connection in
+        head mode leaves the robot standing, not stepping."""
+        with self.lock:
+            return self.head_mode
 
     def set_freq_offset(self, offset):
         """Optional: lets the page show the phase frequency factor offset."""
@@ -167,10 +217,23 @@ class WebController:
     def get_last_command(self):
         with self.lock:
             alive = time.time() - self.last_state_time < WATCHDOG_S
+            head = np.zeros(3)
             if alive:
                 move_x, move_y, turn = self.move_x, self.move_y, self.turn
                 sprint = self.sprint
+                if self.head_mode:
+                    # Walking and head control never mix, as with the Xbox controller
+                    move_x = move_y = turn = 0.0
+                    sprint = False
+                    head = np.array(
+                        [
+                            _scale(HEAD_PITCH_SIGN * self.head_pitch, HEAD_PITCH_RANGE),
+                            _scale(HEAD_YAW_SIGN * self.head_yaw, HEAD_YAW_RANGE),
+                            _scale(HEAD_ROLL_SIGN * self.head_roll, HEAD_ROLL_RANGE),
+                        ]
+                    )
             else:
+                # No page: stop walking and bring the head back to the centre
                 move_x = move_y = turn = 0.0
                 sprint = False
             pending = self.pending
@@ -178,15 +241,22 @@ class WebController:
             left_trigger = self.left_trigger
             right_trigger = self.right_trigger
 
+            now = time.monotonic()
+            dt = 0.0 if self.head_out_time is None else now - self.head_out_time
+            self.head_out_time = now
+            step = HEAD_RATE_RAD_S * min(dt, 0.2)
+            self.head_out = self.head_out + np.clip(head - self.head_out, -step, step)
+            head_out = self.head_out.copy()
+
         last_commands = np.around(
             [
                 _scale(move_x, X_RANGE),
                 _scale(move_y, Y_RANGE),
                 _scale(turn, YAW_RANGE),
-                0.0,
-                0.0,
-                0.0,
-                0.0,
+                0.0,  # neck pitch stays at 0, as with the Xbox controller
+                head_out[0],  # head pitch
+                head_out[1],  # head yaw
+                head_out[2],  # head roll
             ],
             3,
         )
@@ -196,7 +266,7 @@ class WebController:
             "A" in pending,
             "B" in pending,
             "X" in pending,
-            False,  # Y (head control) is not exposed, it can break the head
+            False,  # Y: head mode is a field of /state, not a button press
             sprint,
             False,
             "dpad_up" in pending,
