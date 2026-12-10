@@ -93,6 +93,8 @@
   #wakeBtn.avail { display: block; }
   #voiceInfo { display: none; }
   #voiceInfo.on { display: block; }
+  #serverInfo { display: none; color: #e67e22; }
+  #serverInfo.on { display: block; }
   #helpBtn {
     width: 24px; height: 24px; padding: 0; border-radius: 50%; flex: none;
     border: 1px solid var(--line); background: var(--panel); color: var(--muted);
@@ -249,6 +251,7 @@
         <button id="wakeBtn" type="button" title="Nghe liên tục: gọi &quot;Vịt ơi&quot; để ra lệnh">👂 Gọi tên</button>
       </form>
       <div class="readout" id="voiceInfo"></div>
+      <div class="readout" id="serverInfo" role="status"></div>
       <div class="sliders">
         <!-- The walk script drives the left antenna from rt and the right one from lt -->
         <span>Antenna L</span><input type="range" id="rt" min="0" max="1" step="0.05" value="0">
@@ -377,7 +380,7 @@
   sayForm.addEventListener("submit", e => {
     e.preventDefault();
     const text = sayText.value.trim();
-    if (!text) return;
+    if (!text || serverOnline === false) return;
     // Enter in the box arrives with no submitter in some browsers: same as the first button
     const by = e.submitter || (askBtn.classList.contains("avail") ? askBtn : sayBtn);
     const mode = by === askBtn ? "ask" : "say";
@@ -485,6 +488,25 @@
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && !help.open && stopTalkBtn.classList.contains("avail")) interrupt();
   });
+  // Without the PC's voice server the robot can't hear, answer or speak:
+  // grey out the talk controls and say why. Driving still works.
+  const serverInfo = document.getElementById("serverInfo");
+  let serverOnline = null;
+  function showServer(online, speechError) {
+    const off = online === false;
+    if (online === true && serverOnline === false) loadVoices();  // it came back
+    serverOnline = online;
+    sayForm.classList.toggle("offline", off);
+    for (const el of [sayText, askBtn, sayBtn, talkBtn, voiceSel]) el.disabled = off;
+    // Call by name can still be switched off if it was left on
+    wakeBtn.disabled = off && !wakeBtn.classList.contains("on");
+    sayText.placeholder = off ? "Chưa kết nối server giọng nói" : (askBtn.classList.contains("avail") ? "Hỏi hoặc ra lệnh cho vịt…" : "Câu cho robot nói…");
+    if (off && talking) setTalking(false);
+    const msg = off ? "⚠ Chưa kết nối server giọng nói: hỏi, nói, gọi tên tạm thời không dùng được. Đi lại vẫn điều khiển bình thường."
+      : speechError ? `⚠ Không nói được: ${speechError}` : "";
+    serverInfo.textContent = msg;
+    serverInfo.classList.toggle("on", !!msg);
+  }
   function showVoice(v) {
     if (v && !voicesLoaded) { voicesLoaded = true; loadVoices(); }
     stopTalkBtn.classList.toggle("avail", !!v && (v.state === "speaking" || v.state === "thinking"));
@@ -492,7 +514,7 @@
     askBtn.classList.toggle("avail", !!v);
     wakeBtn.classList.toggle("avail", !!v);
     wakeBtn.classList.toggle("on", !!(v && v.wake));
-    sayText.placeholder = v ? "Hỏi hoặc ra lệnh cho vịt…" : "Câu cho robot nói…";
+    if (serverOnline !== false) sayText.placeholder = v ? "Hỏi hoặc ra lệnh cho vịt…" : "Câu cho robot nói…";
     voiceInfo.classList.toggle("on", !!v && !!(v.heard || v.error || v.state !== "idle" || v.wake));
     if (!v) return;
     const parts = [];
@@ -540,6 +562,7 @@
       sayBtn.classList.toggle("on", !!s.speaking);
     }
     if ("voice" in s) showVoice(s.voice);
+    if ("voice_server" in s) showServer(s.voice_server, s.speech_error);
     if (typeof s.freq_offset === "number") {
       const o = s.freq_offset;
       freqInfo.textContent = `Freq offset ${o >= 0 ? "+" : ""}${o.toFixed(2)} · nhịp ${(1 + o).toFixed(2)}×`;
@@ -618,7 +641,7 @@
       if (!state.sprint) setSprint(true);
     } else if (code === "KeyV") {
       e.preventDefault();
-      if (!e.repeat && talkBtn.classList.contains("avail")) setTalking(true);
+      if (!e.repeat && talkBtn.classList.contains("avail") && !talkBtn.disabled) setTalking(true);
     } else if (PRESS_KEYS[code]) {
       e.preventDefault();
       if (e.repeat) return;

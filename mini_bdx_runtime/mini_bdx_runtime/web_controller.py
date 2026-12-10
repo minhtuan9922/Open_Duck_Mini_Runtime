@@ -336,6 +336,9 @@ class WebController:
             "freq_offset": self.freq_offset_hint,
             "speech": self.speech is not None,
             "speaking": bool(self.speech is not None and self.speech.speaking),
+            # False when the PC's voice server is off: the page greys out the talk buttons
+            "voice_server": self.speech.online if self.speech is not None else None,
+            "speech_error": self.speech.recent_error() if self.speech is not None else "",
             "voice": self.voice.status() if self.voice is not None else None,
             "battery": self.battery.status() if self.battery is not None else None,
             # Speed limits the -1..1 stick values are scaled to, so the page can show real units

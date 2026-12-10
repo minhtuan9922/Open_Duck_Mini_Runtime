@@ -23,6 +23,8 @@ from threading import Thread
 
 VOICE_FILE = os.path.expanduser("~/.duck_voice.json")  # the voice picked on the page
 MAX_QUEUE = 10  # older requests are dropped rather than piling up (a reply comes in sentences)
+CHECK_EVERY_S = 5  # how often to check that the voice server answers
+ERROR_SHOW_S = 10  # how long a failed sentence is reported to the page
 
 
 class Speech:
@@ -33,7 +35,20 @@ class Speech:
         self.speaking = False  # True while audio is playing (e.g. to mute a mic)
         self.playing = None  # pygame channel or aplay process now playing
         self.queue = queue.Queue(maxsize=MAX_QUEUE)
+        self.online = None  # None until the first check, then whether the server answers
+        self.error = ""  # why the last sentence could not be spoken
+        self.error_time = 0.0
         Thread(target=self._worker, daemon=True).start()
+        Thread(target=self._watch, daemon=True).start()
+
+    def recent_error(self):
+        """The last speaking error, if it happened in the last few seconds."""
+        return self.error if time.time() - self.error_time < ERROR_SHOW_S else ""
+
+    def _watch(self):
+        while True:
+            self.online = self.health() is not None
+            time.sleep(CHECK_EVERY_S)
 
     def say(self, text):
         """Queue text to be spoken. Returns False if it was dropped."""
@@ -167,10 +182,19 @@ class Speech:
                     t = time.time()
                     wav = self._synthesize(item)
                     print(f"Speech: {time.time() - t:.1f}s to synthesize {item[:60]!r}")
+                self.online = True
                 self.speaking = True
                 self._play(wav)
             except Exception as e:  # network down, server busy: keep the thread alive
                 print("Speech failed:", e)
+                if isinstance(e, TimeoutError) or "timed out" in str(e):
+                    self.error = "server giọng nói không trả lời kịp"
+                elif isinstance(e, urllib.error.URLError) or isinstance(e, ConnectionError):
+                    self.online = False
+                    self.error = "không kết nối được server giọng nói"
+                else:
+                    self.error = str(e)[:120]
+                self.error_time = time.time()
             finally:
                 self.speaking = False
                 self.queue.task_done()
