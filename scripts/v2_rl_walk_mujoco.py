@@ -217,12 +217,14 @@ class RLWalk:
             return 1.0
         elif name == "toggle_light" and self.duck_config.projector:
             self.projector.switch()
+        elif name == "dance":
+            return controller.agent_dance(args.get("seconds") or 8.0)
         elif name == "wiggle_antennas":
-            return controller.agent_wiggle()
+            return controller.agent_wiggle(args.get("seconds") or 3.0)
         elif name == "look":
             return controller.agent_look(args.get("direction"), args.get("seconds", 2))
         elif name == "head_gesture":
-            return controller.agent_gesture(args.get("gesture"))
+            return controller.agent_gesture(args.get("gesture"), args.get("seconds"))
         elif name == "eyes" and self.eyes is not None:
             mode = args.get("mode")
             if mode not in ("on", "off", "blink", "wink_left", "wink_right"):

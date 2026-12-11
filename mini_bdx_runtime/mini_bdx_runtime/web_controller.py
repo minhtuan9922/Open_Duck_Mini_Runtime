@@ -256,6 +256,7 @@ class WebController:
         "turn_right": (0.0, 0.0, -0.6),
     }
     AGENT_MAX_S = 5.0
+    AGENT_GESTURE_MAX_S = 30.0  # nodding, shaking, tilting, antennas: asked for "10 giây"
 
     # Head poses, page convention: pitch up +, yaw left +, roll tilt left +
     AGENT_LOOKS = {
@@ -290,6 +291,7 @@ class WebController:
         with self.lock:
             self.agent_move_until = 0.0
             self.agent_head_plan = []
+            self.agent_wiggle_until = 0.0
 
     def _agent_head(self, steps):
         """Returns how long it takes, with the head's way back to the centre."""
@@ -310,10 +312,19 @@ class WebController:
             raise ValueError(f"unknown look direction {direction!r}")
         return self._agent_head([(pose, max(0.5, min(self.AGENT_MAX_S, float(seconds))))])
 
-    def agent_gesture(self, name):
+    def agent_gesture(self, name, seconds=None):
+        """seconds None: the usual gesture; else repeat it (tilt: hold it) that long."""
         steps = self.AGENT_GESTURES.get(name)
         if steps is None:
             raise ValueError(f"unknown gesture {name!r}")
+        if seconds:
+            seconds = max(1.0, min(self.AGENT_GESTURE_MAX_S, float(seconds)))
+            if len(steps) == 1:
+                steps = [(steps[0][0], seconds)]
+            else:
+                cycle = steps[:2]
+                n = max(1, round(seconds / sum(s for _, s in cycle)))
+                steps = cycle * n
         return self._agent_head(steps)
 
     def _agent_head_pose(self, now):
@@ -322,7 +333,28 @@ class WebController:
             self.agent_head_plan.pop(0)
         return self.agent_head_plan[0][1] if self.agent_head_plan else None
 
+    # Dance: one bar of four beats, 0.5 s each (120 bpm), pose = (pitch, yaw, roll).
+    # Sway and tilt left, bob, sway and tilt right, bob; every other bar, nods.
+    DANCE_BARS = [
+        [((0.1, 0.3, 0.5), 0.5), ((-0.4, 0.0, 0.0), 0.5),
+         ((0.1, -0.3, -0.5), 0.5), ((-0.4, 0.0, 0.0), 0.5)],
+        [((0.3, 0.0, 0.0), 0.5), ((-0.5, 0.0, 0.0), 0.5),
+         ((0.3, 0.0, 0.0), 0.5), ((-0.5, 0.0, 0.0), 0.5)],
+    ]
+
+    def agent_dance(self, seconds=8.0):
+        """Head sways and bobs while the antennas flap; the robot stands still."""
+        seconds = max(2.0, min(self.AGENT_GESTURE_MAX_S, float(seconds or 8.0)))
+        steps = []
+        while sum(s for _, s in steps) < seconds - 0.25:
+            steps += self.DANCE_BARS[len(steps) // 4 % len(self.DANCE_BARS)]
+        took = self._agent_head(steps)
+        with self.lock:
+            self.agent_wiggle_until = time.time() + sum(s for _, s in steps)
+        return took
+
     def agent_wiggle(self, seconds=3.0):
+        seconds = max(0.5, min(self.AGENT_GESTURE_MAX_S, float(seconds or 3.0)))
         with self.lock:
             self.agent_wiggle_until = time.time() + seconds
         return seconds

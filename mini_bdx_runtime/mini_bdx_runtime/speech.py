@@ -22,7 +22,7 @@ import urllib.request
 from threading import Thread
 
 VOICE_FILE = os.path.expanduser("~/.duck_voice.json")  # the voice picked on the page
-MAX_QUEUE = 10  # older requests are dropped rather than piling up (a reply comes in sentences)
+MAX_QUEUE = 30  # a story comes in up to ~20 sentences; older requests are dropped rather than piling up (a reply comes in sentences)
 CHECK_EVERY_S = 5  # how often to check that the voice server answers
 ERROR_SHOW_S = 10  # how long a failed sentence is reported to the page
 

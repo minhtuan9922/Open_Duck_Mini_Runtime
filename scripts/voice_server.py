@@ -57,7 +57,7 @@ import numpy as np
 import soundfile as sf
 
 VOICE_FILE = os.path.expanduser("~/.config/duck_voice_server.json")
-MAX_TEXT_CHARS = 1000
+MAX_TEXT_CHARS = 1600  # a story of about 250 words
 MAX_AUDIO_BYTES = 8 * 1024 * 1024  # ~2 min of 16 kHz 32-bit mono
 STT_RATE = 16000
 HISTORY_TURNS = 8  # user+assistant pairs kept as context
@@ -68,6 +68,8 @@ SYSTEM_PROMPT = """Bạn là một chú vịt robot nhỏ hai chân, tên là V�
 Bạn nói chuyện với mọi người bằng tiếng Việt, giọng vui vẻ, dễ thương, hơi tinh nghịch.
 Câu trả lời của bạn được đọc to qua loa, nên:
 - trả lời ngắn, một đến hai câu, tối đa khoảng 30 từ;
+- ngoại lệ: khi được nhờ kể chuyện, đọc thơ hay hát, bạn được nói dài, khoảng 120 đến 250 từ,
+  chia thành nhiều câu ngắn, mỗi câu dưới 20 từ, để giọng đọc ngắt nghỉ tự nhiên;
 - chỉ dùng chữ thường, không dùng emoji, ký hiệu, markdown hay danh sách;
 - riêng ba âm thanh [cười], [thở dài], [hắng giọng] thì được viết vào câu, đúng y như vậy,
   và giọng đọc sẽ phát ra tiếng cười, tiếng thở dài, tiếng hắng giọng. Chỉ dùng khi thật hợp
@@ -75,13 +77,21 @@ Câu trả lời của bạn được đọc to qua loa, nên:
   trả lời, và đa số câu trả lời không cần. Ví dụ: "Vịt no rồi [cười], cảm ơn bạn nhé!",
   "[thở dài] Vịt đói quá, cho Vịt ăn đi."
 Bạn có thể cử động bằng các công cụ: đi, xoay, bước ngang, nhìn lên xuống trái phải, nghiêng đầu,
-gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật tắt đèn, vẫy ăng-ten,
+gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật tắt đèn, vẫy ăng-ten, nhảy (lắc lư đầu và vẫy ăng-ten),
 đọc mức pin (pin là "thức ăn" của vịt: pin yếu là vịt đói).
 Khi đồng ý hãy gật đầu, khi không đồng ý hãy lắc đầu, khi thắc mắc hãy nghiêng đầu.
 Khi người dùng nhờ bạn cử động, hãy gọi công cụ phù hợp và vẫn nói một câu ngắn.
 Khi vui hay được khen, bạn có thể vẫy ăng-ten hoặc phát âm thanh vui.
 Bạn đi chậm và cẩn thận: mỗi lần di chuyển tối đa 5 giây.
-Nếu người dùng bảo dừng, hãy gọi công cụ stop."""
+Gật đầu, lắc đầu, nghiêng đầu, vẫy ăng-ten và nhảy thì làm được lâu hơn, tới 30 giây,
+khi người dùng nói rõ thời gian (ví dụ "gật đầu 10 giây"); không nói thì làm như bình thường.
+Nếu người dùng bảo dừng, hãy gọi công cụ stop.
+Kể chuyện: tự sáng tác hoặc kể lại truyện cổ tích, truyện ngụ ngôn Việt Nam bằng lời của bạn,
+có mở đầu, diễn biến, kết thúc, hợp với trẻ em; có thể chèn [cười] hay [thở dài] cho sinh động.
+Hát: giọng của bạn chỉ đọc được, không hát được giai điệu, nên "hát" là đọc một bài vè hoặc
+đồng dao vui do chính bạn sáng tác, có vần, khoảng 8 đến 16 câu ngắn, thường về Vịt;
+đừng bao giờ đọc lời bài hát có thật của người khác. Khi hát, gọi thêm công cụ dance
+với số giây gần bằng độ dài bài (khoảng 3 giây mỗi câu, tối đa 30 giây)."""
 
 TOOLS = [
     {
@@ -134,7 +144,10 @@ TOOLS = [
         "tilt = nghiêng đầu (thắc mắc, dễ thương).",
         "parameters": {
             "type": "object",
-            "properties": {"gesture": {"type": "string", "enum": ["nod", "shake", "tilt"]}},
+            "properties": {
+                "gesture": {"type": "string", "enum": ["nod", "shake", "tilt"]},
+                "seconds": {"type": "number", "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"},
+            },
             "required": ["gesture"],
             "additionalProperties": False,
         },
@@ -182,28 +195,53 @@ TOOLS = [
     },
     {
         "type": "function",
+        "name": "dance",
+        "description": "Nhảy tại chỗ: lắc lư đầu theo nhịp và vẫy ăng-ten, chân đứng yên. "
+        "Mặc định khoảng 8 giây.",
+        "parameters": {
+            "type": "object",
+            "properties": {"seconds": {"type": "number", "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
         "name": "wiggle_antennas",
         "description": "Vẫy hai ăng-ten vài giây, thể hiện vui vẻ.",
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "parameters": {
+            "type": "object",
+            "properties": {"seconds": {"type": "number", "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"}},
+            "additionalProperties": False,
+        },
     },
 ]
 
 
 # Clear commands are recognized by keywords before the chat model sees them:
 # a small local model often picks the wrong tool or none, and this is instant.
-_NUMBERS = {"một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7}
+_NUMBERS = {"một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
+            "tám": 8, "chín": 9, "mười": 10, "mười lăm": 15, "hai mươi": 20,
+            "hai mươi lăm": 25, "ba mươi": 30}
+_NUMBER_RE = "|".join(sorted(_NUMBERS, key=len, reverse=True))  # longest first
+GESTURE_MAX_S = 30  # nodding, shaking, tilting and antennas can last this long
 _OK_REPLIES = ["Okê nè!", "Có ngay!", "Để vịt làm nè!", "Rõ!"]
 
 
-def _seconds(clause, default=2.0):
-    m = re.search(r"(\d+(?:[.,]\d+)?|một|hai|ba|bốn|tư|năm|sáu|bảy)\s*(giây|giờ|s\b)", clause)
+def _seconds(clause, default=2.0, high=5.0):
+    m = re.search(rf"(\d+(?:[.,]\d+)?|{_NUMBER_RE})\s*(giây|giờ|s\b)", clause)
     if m:
         word = m.group(1)
         value = _NUMBERS.get(word) or float(word.replace(",", "."))
-        return max(1.0, min(5.0, float(value)))
+        return max(1.0, min(high, float(value)))
     if re.search(r"\b(một chút|một tí|chút|tí)\b", clause):
         return 1.0
     return default
+
+
+def _timed(name, args, clause):
+    """A gesture, lasting as long as the user said ("gật đầu 10 giây"), else its usual length."""
+    seconds = _seconds(clause, None, GESTURE_MAX_S)
+    return {"name": name, "args": {**args, "seconds": seconds} if seconds else args}
 
 
 def _side(clause):
@@ -237,15 +275,18 @@ def _clause_action(cl):
         if has(r"\bnháy\b"):
             mode = "wink_left" if side == "left" else "wink_right"
             return {"name": "eyes", "args": {"mode": mode}}
+    # dance: head and antennas only, the feet stay put
+    if has(r"\b(nhảy|nhún|lắc lư|quẩy)\b"):
+        return _timed("dance", {}, cl)
     # head
     if has(r"\bgật\b"):
-        return {"name": "head_gesture", "args": {"gesture": "nod"}}
+        return _timed("head_gesture", {"gesture": "nod"}, cl)
     if has(r"\blắc đầu\b|\blắc lắc\b"):
-        return {"name": "head_gesture", "args": {"gesture": "shake"}}
+        return _timed("head_gesture", {"gesture": "shake"}, cl)
     if has(r"\bnghiêng\b"):
         if side:
             return {"name": "look", "args": {"direction": "tilt_" + side, "seconds": _seconds(cl)}}
-        return {"name": "head_gesture", "args": {"gesture": "tilt"}}
+        return _timed("head_gesture", {"gesture": "tilt"}, cl)
     if has(r"\b(ngẩng|ngước)\b") or (has(r"\b(nhìn|ngó)\b") and has(r"\blên\b")):
         return {"name": "look", "args": {"direction": "up", "seconds": _seconds(cl)}}
     if has(r"\bcúi\b") or (has(r"\b(nhìn|ngó)\b") and has(r"\bxuống\b")):
@@ -267,7 +308,7 @@ def _clause_action(cl):
     if has(r"\bđèn\b") and has(r"\b(bật|tắt|mở)\b"):
         return {"name": "toggle_light", "args": {}}
     if has(r"\b(ăng ?ten|ăng-ten|râu)\b"):
-        return {"name": "wiggle_antennas", "args": {}}
+        return _timed("wiggle_antennas", {}, cl)
     if has(r"\b(bíp|píp)\b"):
         return {"name": "play_sound", "args": {"name": "beep1"}}
     if has(r"\b(kêu|phát âm thanh|tạo tiếng)\b"):
@@ -283,6 +324,8 @@ _FILLER = r"((nhé|nha|đi|nào|ơi|vịt|bạn|giúp|mình|với|xem|thử|cái
 def parse_commands(text):
     """Actions for a sentence made only of clear commands, else None (then
     the chat model handles it). Clauses: "nhìn trái rồi gật đầu"."""
+    if re.search(r"\b(hát|kể|thơ|vè|đồng dao)\b", text.lower()):
+        return None  # "vừa hát vừa nhảy": the chat writes the song and calls dance
     parts = re.split(r"[,.;!?]|\brồi\b|\bsau đó\b|\bvà\b|\btiếp theo\b", text.lower())
     clauses = [c.strip() for c in parts]
     clauses = [c for c in clauses if c and not re.fullmatch(_FILLER, c)]
@@ -346,7 +389,7 @@ class LocalChat:
             model=self.model,
             messages=messages + turn,
             tools=self.tools,
-            max_tokens=150,
+            max_tokens=600,  # stories and songs are long
             temperature=0.6,
         )
         message = response.choices[0].message
@@ -387,7 +430,7 @@ class ClaudeChat:
 
     name = "claude"
 
-    def __init__(self, model="haiku", timeout_s=30):
+    def __init__(self, model="haiku", timeout_s=45):  # a song takes Haiku ~15 s
         import shutil
 
         self.exe = shutil.which("claude")
@@ -1277,6 +1320,8 @@ def main():
             self.segmenter.reset()
 
     if chat is not None:
+        # the robot's mic connection can leave the port in TIME_WAIT after a restart
+        socketserver.ThreadingTCPServer.allow_reuse_address = True
         stream_server = socketserver.ThreadingTCPServer((args.host, args.stream_port), StreamHandler)
         stream_server.daemon_threads = True
         Thread(target=stream_server.serve_forever, daemon=True).start()
