@@ -68,7 +68,12 @@ SYSTEM_PROMPT = """Bạn là một chú vịt robot nhỏ hai chân, tên là V�
 Bạn nói chuyện với mọi người bằng tiếng Việt, giọng vui vẻ, dễ thương, hơi tinh nghịch.
 Câu trả lời của bạn được đọc to qua loa, nên:
 - trả lời ngắn, một đến hai câu, tối đa khoảng 30 từ;
-- chỉ dùng chữ thường, không dùng emoji, ký hiệu, markdown hay danh sách.
+- chỉ dùng chữ thường, không dùng emoji, ký hiệu, markdown hay danh sách;
+- riêng ba âm thanh [cười], [thở dài], [hắng giọng] thì được viết vào câu, đúng y như vậy,
+  và giọng đọc sẽ phát ra tiếng cười, tiếng thở dài, tiếng hắng giọng. Chỉ dùng khi thật hợp
+  cảm xúc (vui, được khen, buồn, đói, mệt, sắp nói điều quan trọng), tối đa một lần mỗi câu
+  trả lời, và đa số câu trả lời không cần. Ví dụ: "Vịt no rồi [cười], cảm ơn bạn nhé!",
+  "[thở dài] Vịt đói quá, cho Vịt ăn đi."
 Bạn có thể cử động bằng các công cụ: đi, xoay, bước ngang, nhìn lên xuống trái phải, nghiêng đầu,
 gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật tắt đèn, vẫy ăng-ten,
 đọc mức pin (pin là "thức ăn" của vịt: pin yếu là vịt đói).
@@ -726,6 +731,34 @@ def _recv_exact(sock, n):
     return data
 
 
+# Non-verbal sounds VieNeu-TTS v3 plays when the text has them, e.g.
+# "Vịt no rồi [cười], cảm ơn bạn nhé!". Other [..] are dropped.
+SOUND_CUES = ("cười", "thở dài", "hắng giọng")
+_CUE_RE = re.compile(r"\[([^\[\]]{1,20})\]")
+
+
+def keep_cues(text):
+    """Keep only the known sound cues, written the way the TTS expects."""
+    cues = []
+
+    def one(m):
+        cue = m.group(1).strip().lower()
+        if cue not in SOUND_CUES:
+            return ""
+        cues.append(f"[{cue}]")
+        return f"\x00{len(cues) - 1}\x00"
+
+    text = _CUE_RE.sub(one, text).replace("[", "").replace("]", "")  # stray brackets
+    return re.sub("\x00(\\d+)\x00", lambda m: cues[int(m.group(1))], text)
+
+
+def without_cues(text):
+    """The text to show or compare with what was heard: no [cười] and the like."""
+    text = _CUE_RE.sub("", text)
+    text = re.sub(r"\s+([,.!?;:])", r"\1", re.sub(r"\s+", " ", text)).strip()
+    return text.lstrip(",.;: ").strip()
+
+
 def split_sentences(text, min_words=4, max_words=25):
     """Pieces to synthesize one by one: the robot starts speaking after the
     first. Long sentences are cut at commas; very short ones are joined to the
@@ -899,9 +932,12 @@ def main():
             reply = "" if all(a["name"] in SELF_SPEAKING for a in actions) else random.choice(_OK_REPLIES)
         else:
             reply, actions = chat.reply(heard)
-        # Emoji and symbols would be read out oddly or garble the TTS
-        reply = re.sub(r"[^\w\s.,!?;:'\"()%-]", "", reply)
+        # Emoji and symbols would be read out oddly or garble the TTS;
+        # [cười], [thở dài], [hắng giọng] are kept for the voice
+        reply = keep_cues(re.sub(r"[^\w\s.,!?;:'\"()%\[\]-]", "", reply))
         reply = re.sub(r"\s+", " ", reply).strip()
+        if not without_cues(reply):
+            reply = ""  # only a laugh: say something real instead
         if actions and all(a["name"] in SELF_SPEAKING for a in actions):
             reply = ""  # the robot speaks for these: nothing to synthesize
         elif actions and not reply:
@@ -915,7 +951,8 @@ def main():
             print(f"STT {t1 - t0:.1f}s, chat {t2 - t1:.1f}s | heard {heard!r} -> "
                   f"{[a['name'] for a in actions]} (the robot speaks)")
             return
-        spoken["reply"] = reply
+        shown = without_cues(reply)  # the page and the stop listener get plain words
+        spoken["reply"] = shown
         cancel.clear()
         pieces = split_sentences(reply[:MAX_TEXT_CHARS])
         t_first = t2
@@ -927,7 +964,7 @@ def main():
             audio_b64 = base64.b64encode(wav).decode()
             if i == 0:
                 t_first = time.time()
-                emit({"event": "answer", "heard": heard, "reply": reply, "actions": actions,
+                emit({"event": "answer", "heard": heard, "reply": shown, "actions": actions,
                       "audio_b64": audio_b64, "parts": len(pieces)})
             else:
                 emit({"event": "audio", "audio_b64": audio_b64})
