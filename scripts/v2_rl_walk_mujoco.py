@@ -41,6 +41,7 @@ class RLWalk:
         save_obs=False,
         replay_obs=None,
         cutoff_frequency=None,
+        voice_chat="server",
     ):
 
         self.duck_config = DuckConfig(config_json_path=duck_config_path)
@@ -133,6 +134,7 @@ class RLWalk:
         self.PRM = PolyReferenceMotion("./polynomial_coefficients.pkl")
         self.imitation_i = 0
         self.imitation_phase = np.array([0, 0])
+        self.gait_half = 0  # which half of the gait period: a change is a step
         self.phase_frequency_factor = 1.0
         self.phase_frequency_factor_offset = (
             self.duck_config.phase_frequency_factor_offset
@@ -174,9 +176,21 @@ class RLWalk:
                 )
             if controller == "web" and self.commands:
                 self.xbox_controller.speech = self.speech
-                # Push-to-talk from the web page
-                self.voice = VoiceChat(url, self.speech, on_action=self.voice_action)
-                self.xbox_controller.voice = self.voice
+                if voice_chat == "server":
+                    # Push-to-talk from the web page
+                    self.voice = VoiceChat(url, self.speech, on_action=self.voice_action)
+                    self.xbox_controller.voice = self.voice
+        if voice_chat == "qwen" and controller == "web" and self.commands:
+            # The mic goes straight to Qwen-Omni-Realtime, which answers out
+            # loud and calls the robot's actions: no voice server needed
+            from mini_bdx_runtime.qwen_realtime import RealtimeVoice
+
+            self.voice = RealtimeVoice(
+                on_action=self.voice_action,
+                battery_status=lambda: self.battery.status() if self.battery is not None else None,
+                voice=self.duck_config.qwen_voice or "Tina",
+            )
+            self.xbox_controller.voice = self.voice
         if controller == "web" and self.commands:
             self.xbox_controller.battery = self.battery
 
@@ -209,7 +223,15 @@ class RLWalk:
                 if self.speech is not None:
                     self.speech.say("Vịt đói quá, không đi nổi. Hãy cho Vịt ăn!")
                 return 0.0
-            return controller.agent_move(args.get("direction"), args.get("seconds", 2))
+            steps = args.get("steps")
+            if not steps:
+                return controller.agent_move(args.get("direction"), args.get("seconds", 2))
+            # counted in steps: wait here (worker thread) until the last step,
+            # so the next action starts right after it
+            limit = time.time() + controller.agent_move(args.get("direction"), steps=steps)
+            while controller.agent_moving() and time.time() < limit:
+                time.sleep(0.05)
+            return 0.0
         if name == "stop":
             controller.agent_stop()
         elif name == "play_sound" and self.duck_config.speaker:
@@ -487,6 +509,12 @@ class RLWalk:
                     self.phase_frequency_factor + self.phase_frequency_factor_offset
                 )
                 self.imitation_i = self.imitation_i % self.PRM.nb_steps_in_period
+                # one step each half gait period: count them for "đi 3 bước"
+                half = int(self.imitation_i / (self.PRM.nb_steps_in_period / 2))
+                if half != self.gait_half:
+                    self.gait_half = half
+                    if hasattr(self.xbox_controller, "agent_step"):
+                        self.xbox_controller.agent_step()
                 self.imitation_phase = np.array(
                     [
                         np.cos(
@@ -643,6 +671,14 @@ if __name__ == "__main__":
         help="replay the observations from a previous run (can be from the robot or from mujoco)",
     )
     parser.add_argument("--cutoff_frequency", type=float, default=None)
+    parser.add_argument(
+        "--voice_chat",
+        choices=["server", "qwen"],
+        default="server",
+        help="voice chat on the web page: server (scripts/voice_server.py on a computer, "
+        "voice_server_url) or qwen (Qwen-Omni-Realtime in the cloud, needs "
+        "DASHSCOPE_API_KEY and DASHSCOPE_WORKSPACE_ID)",
+    )
 
     args = parser.parse_args()
     pid = [args.p, args.i, args.d]
@@ -662,6 +698,7 @@ if __name__ == "__main__":
         save_obs=args.save_obs,
         replay_obs=args.replay_obs,
         cutoff_frequency=args.cutoff_frequency,
+        voice_chat=args.voice_chat,
     )
     print("Done instantiating RLWalk")
     rl_walk.run()

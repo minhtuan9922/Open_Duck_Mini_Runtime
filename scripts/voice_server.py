@@ -82,7 +82,8 @@ gật đầu, lắc đầu, bật tắt hay nháy mắt, phát âm thanh, bật 
 Khi đồng ý hãy gật đầu, khi không đồng ý hãy lắc đầu, khi thắc mắc hãy nghiêng đầu.
 Khi người dùng nhờ bạn cử động, hãy gọi công cụ phù hợp và vẫn nói một câu ngắn.
 Khi vui hay được khen, bạn có thể vẫy ăng-ten hoặc phát âm thanh vui.
-Bạn đi chậm và cẩn thận: mỗi lần di chuyển tối đa 5 giây.
+Bạn đi chậm và cẩn thận: mỗi lần di chuyển tối đa 5 giây hoặc 20 bước.
+Khi người dùng nói số bước ("đi tới ba bước"), dùng tham số steps của move thay cho seconds.
 Gật đầu, lắc đầu, nghiêng đầu, vẫy ăng-ten và nhảy thì làm được lâu hơn, tới 30 giây,
 khi người dùng nói rõ thời gian (ví dụ "gật đầu 10 giây"); không nói thì làm như bình thường.
 Nếu người dùng bảo dừng, hãy gọi công cụ stop.
@@ -106,9 +107,13 @@ TOOLS = [
                     "enum": ["forward", "backward", "left", "right", "turn_left", "turn_right"],
                     "description": "forward/backward: đi tới/lùi; left/right: bước ngang; turn_left/turn_right: xoay tại chỗ",
                 },
-                "seconds": {"type": "number", "description": "thời gian, từ 1 đến 5 giây"},
+                "seconds": {"type": "number", "description": "thời gian, từ 1 đến 5 giây. Bỏ qua khi đã dùng steps"},
+                "steps": {
+                    "type": "integer",
+                    "description": "số bước chân, từ 1 đến 20, khi người dùng nói số bước (\"đi ba bước\"). Có steps thì không cần seconds",
+                },
             },
-            "required": ["direction", "seconds"],
+            "required": ["direction"],
             "additionalProperties": False,
         },
     },
@@ -238,6 +243,16 @@ def _seconds(clause, default=2.0, high=5.0):
     return default
 
 
+def _move(direction, clause, default=2.0):
+    """A move, counted in steps when the user said how many ("lùi ba bước")."""
+    m = re.search(rf"(\d+|{_NUMBER_RE})\s*bước", clause)
+    if m:
+        word = m.group(1)
+        steps = _NUMBERS.get(word) or float(word)
+        return {"name": "move", "args": {"direction": direction, "steps": int(max(1, min(20, steps)))}}
+    return {"name": "move", "args": {"direction": direction, "seconds": _seconds(clause, default)}}
+
+
 def _timed(name, args, clause):
     """A gesture, lasting as long as the user said ("gật đầu 10 giây"), else its usual length."""
     seconds = _seconds(clause, None, GESTURE_MAX_S)
@@ -297,13 +312,13 @@ def _clause_action(cl):
         return {"name": "look", "args": {"direction": "center", "seconds": 1}}
     # walking
     if has(r"\b(quay|xoay|rẽ)\b") and side:
-        return {"name": "move", "args": {"direction": "turn_" + side, "seconds": _seconds(cl, 1.5)}}
+        return _move("turn_" + side, cl, 1.5)
     if has(r"\b(lùi|đi lui)\b"):
-        return {"name": "move", "args": {"direction": "backward", "seconds": _seconds(cl)}}
+        return _move("backward", cl)
     if has(r"\b(đi tới|tiến|đi thẳng|phía trước|đi lên)\b"):
-        return {"name": "move", "args": {"direction": "forward", "seconds": _seconds(cl)}}
+        return _move("forward", cl)
     if has(r"\b(bước|đi|dịch|qua|sang)\b") and side:
-        return {"name": "move", "args": {"direction": side, "seconds": _seconds(cl)}}
+        return _move(side, cl)
     # the rest
     if has(r"\bđèn\b") and has(r"\b(bật|tắt|mở)\b"):
         return {"name": "toggle_light", "args": {}}

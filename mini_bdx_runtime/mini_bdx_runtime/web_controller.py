@@ -99,6 +99,10 @@ class WebController:
         # Only used while the page's sticks are at rest; touching them cancels it.
         self.agent_move_cmd = (0.0, 0.0, 0.0)
         self.agent_move_until = 0.0
+        # A move counted in steps: steps still to go (None: a timed move). The
+        # walk loop calls agent_step() at each step; agent_move_until is then
+        # only a safety limit.
+        self.agent_steps_left = None
         self.agent_wiggle_until = 0.0
         # Head poses asked for by the voice chat: [(end time, (pitch, yaw, roll))],
         # in the page's -1..1 convention. While it runs and until the head is back
@@ -256,6 +260,7 @@ class WebController:
         "turn_right": (0.0, 0.0, -0.6),
     }
     AGENT_MAX_S = 5.0
+    AGENT_MAX_STEPS = 20  # about 4.3 steps a second at voice chat speed
     AGENT_GESTURE_MAX_S = 30.0  # nodding, shaking, tilting, antennas: asked for "10 giây"
 
     # Head poses, page convention: pitch up +, yaw left +, roll tilt left +
@@ -276,20 +281,43 @@ class WebController:
         "tilt": [((0.0, 0.0, 0.8), 1.5)],
     }
 
-    def agent_move(self, direction, seconds):
+    def agent_move(self, direction, seconds=2.0, steps=None):
+        """Walks for some seconds, or for some steps when steps is given.
+        Returns the seconds it takes (for steps, the most it can take)."""
         cmd = self.AGENT_MOVES.get(direction)
         if cmd is None:
             raise ValueError(f"unknown direction {direction!r}")
-        seconds = max(0.5, min(self.AGENT_MAX_S, float(seconds)))
+        if steps is not None:
+            steps = max(1, min(self.AGENT_MAX_STEPS, int(round(float(steps)))))
+            # a safety limit, in case steps are not counted (walk loop stalled)
+            seconds = 1.5 + 0.35 * steps
+        else:
+            seconds = max(0.5, min(self.AGENT_MAX_S, float(seconds)))
         with self.lock:
             self.agent_head_plan = []  # walking needs the head centred
             self.agent_move_cmd = cmd
             self.agent_move_until = time.time() + seconds
+            self.agent_steps_left = steps
         return seconds
+
+    def agent_step(self):
+        """Called by the walk loop each time a foot lands (half a gait period)."""
+        with self.lock:
+            if self.agent_steps_left is None or time.time() >= self.agent_move_until:
+                return
+            self.agent_steps_left -= 1
+            if self.agent_steps_left <= 0:
+                self.agent_steps_left = None
+                self.agent_move_until = 0.0
+
+    def agent_moving(self):
+        with self.lock:
+            return time.time() < self.agent_move_until
 
     def agent_stop(self):
         with self.lock:
             self.agent_move_until = 0.0
+            self.agent_steps_left = None
             self.agent_head_plan = []
             self.agent_wiggle_until = 0.0
 
@@ -366,10 +394,13 @@ class WebController:
             "paused": self.paused_hint,
             "eyes": eyes,
             "freq_offset": self.freq_offset_hint,
-            "speech": self.speech is not None,
-            "speaking": bool(self.speech is not None and self.speech.speaking),
-            # False when the PC's voice server is off: the page greys out the talk buttons
-            "voice_server": self.speech.online if self.speech is not None else None,
+            "speech": self.speech is not None or self.voice is not None,
+            "speaking": bool((self.speech is not None and self.speech.speaking)
+                             or getattr(self.voice, "speaking", False)),
+            # False when the voice server (or Qwen, with --voice_chat qwen) can't
+            # be reached: the page greys out the talk buttons
+            "voice_server": (self.voice.online if hasattr(self.voice, "online")
+                             else self.speech.online if self.speech is not None else None),
             "speech_error": self.speech.recent_error() if self.speech is not None else "",
             "voice": self.voice.status() if self.voice is not None else None,
             "battery": self.battery.status() if self.battery is not None else None,

@@ -62,6 +62,8 @@ class DuckConfig:
             "voice_server_url", self.json_config.get("tts_server_url", None)
         )
         self.tts_voice = self.json_config.get("tts_voice", None)
+        # Qwen-Omni-Realtime voice (--voice_chat qwen); None: "Tina"
+        self.qwen_voice = self.json_config.get("qwen_voice", None)
 
         expression_features = self.json_config.get("expression_features", {})
 

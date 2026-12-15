@@ -1,0 +1,215 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "move",
+      "description": "Đi hoặc xoay trong vài giây rồi tự dừng. Chỉ gọi khi người dùng nói rõ bằng tiếng Việt muốn vịt di chuyển.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "forward",
+              "backward",
+              "left",
+              "right",
+              "turn_left",
+              "turn_right"
+            ],
+            "description": "forward = đi tới, đi thẳng, tiến lên; backward = đi lùi, lùi lại, lùi về sau (cứ có chữ 'lùi' là backward); left/right = bước ngang sang trái/phải; turn_left/turn_right = xoay, quay người tại chỗ"
+          },
+          "seconds": {
+            "type": "number",
+            "description": "thời gian, từ 1 đến 5 giây. Bỏ qua khi đã dùng steps"
+          },
+          "steps": {
+            "type": "integer",
+            "description": "số bước chân, từ 1 đến 20, khi người dùng nói số bước (\"đi ba bước\"). Có steps thì không cần seconds"
+          }
+        },
+        "required": [
+          "direction"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "stop",
+      "description": "Dừng mọi chuyển động ngay.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "look",
+      "description": "Quay đầu nhìn về một hướng trong vài giây rồi quay lại nhìn thẳng.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right",
+              "tilt_left",
+              "tilt_right",
+              "center"
+            ],
+            "description": "up/down: ngẩng/cúi; left/right: quay trái/phải; tilt_left/tilt_right: nghiêng đầu; center: nhìn thẳng"
+          },
+          "seconds": {
+            "type": "number",
+            "description": "thời gian, từ 1 đến 5 giây"
+          }
+        },
+        "required": [
+          "direction"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "head_gesture",
+      "description": "Cử chỉ bằng đầu: nod = gật đầu (đồng ý), shake = lắc đầu (không), tilt = nghiêng đầu (thắc mắc, dễ thương).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "gesture": {
+            "type": "string",
+            "enum": [
+              "nod",
+              "shake",
+              "tilt"
+            ]
+          },
+          "seconds": {
+            "type": "number",
+            "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "eyes",
+      "description": "Điều khiển đèn mắt: on = mở mắt (bật), off = nhắm mắt (tắt), blink = chớp mắt, wink_left/wink_right = nháy mắt trái/phải.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "blink",
+              "wink_left",
+              "wink_right"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "play_sound",
+      "description": "Phát một âm thanh của robot.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "happy1",
+              "happy2",
+              "happy3",
+              "beep1",
+              "beep2",
+              "lamp",
+              "lamp2",
+              "lamp3",
+              "motor"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "battery",
+      "description": "Đọc to mức pin còn lại của vịt (phần trăm và vôn). Dùng khi được hỏi về pin, về việc vịt có đói hay mệt không.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "toggle_light",
+      "description": "Bật hoặc tắt đèn trên đầu (đổi trạng thái).",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "dance",
+      "description": "Nhảy tại chỗ: lắc lư đầu theo nhịp và vẫy ăng-ten, chân đứng yên. Mặc định khoảng 8 giây.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "wiggle_antennas",
+      "description": "Vẫy hai ăng-ten vài giây, thể hiện vui vẻ.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "description": "chỉ khi người dùng nói rõ thời gian: từ 1 đến 30 giây"
+          }
+        }
+      }
+    }
+  }
+]
