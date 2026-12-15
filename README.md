@@ -237,7 +237,7 @@ Use `--controller none` to run the walk with no controller at all (the duck walk
 
 ## Talk to the duck (optional)
 
-The duck can listen, answer out loud in Vietnamese and act on what you say ("đi tới hai giây", "gật đầu", "bật đèn"…). The Pi Zero 2W is too small for speech models, so a computer on the same network runs `scripts/voice_server.py`:
+The duck can listen, answer out loud in Vietnamese and act on what you say ("đi tới hai giây", "gật đầu", "bật đèn"…). The Pi Zero 2W is too small for speech models, so a computer on the same network runs `scripts/voice_server.py` (or see [Qwen](#talk-to-the-duck-with-qwen-no-computer) below to do without the computer):
 
 ```
 robot mic -> Whisper (speech to text) -> chat model (reply + robot actions) -> VieNeu-TTS -> robot speaker
@@ -287,6 +287,55 @@ Add the server address to `duck_config.json`, then run the walk with `--controll
 | **?** (next to the connection status) | help: every key and button, and the voice commands |
 
 Without the voice server (computer off, server stopped, network down), the duck still walks and the page still drives it: only the talk controls stop working. The page checks the server every 5 s, greys them out with a message while it is away and turns them back on by itself when it returns. A sentence that could not be spoken is reported on the page.
+
+### What you can ask
+
+| Say | The duck |
+|---|---|
+| "đi tới hai giây", "lùi lại", "bước sang trái", "xoay phải" | walks or turns, 1 to 5 s (2 s if no time is said) |
+| "đi tới ba bước", "lùi hai bước" | walks that many steps (1 to 20), then stops |
+| "nhìn lên", "nhìn trái" | looks that way for a moment, then straight again |
+| "gật đầu", "lắc đầu", "nghiêng đầu", "vẫy ăng-ten" | the gesture; add a time ("gật đầu 10 giây", up to 30 s) to make it last |
+| "nhảy đi", "nhún nhảy" | dances on the spot: head to the beat and antennas, the legs stay still (8 s, or the time said, up to 30 s) |
+| "nháy mắt", "nhắm mắt", "bật đèn", "kêu đi" | eyes, head light, sounds |
+| "pin còn bao nhiêu" | says the battery level |
+| "kể chuyện", "hát một bài" | tells a short story, or recites a rhymed song it makes up about itself, dancing along |
+| "dừng lại" | stops talking and moving |
+
+Steps are counted for real: the walk loop counts each half gait period (one foot landing, about 4.3 steps a second at voice speed) and stops on the last one, with a time limit as a safety net. Walking is always slow (voice moves use 80 % of the stick range).
+
+With the computer server, the answers may contain VieNeu sound cues (`[cười]`, `[thở dài]`, `[hắng giọng]`): the duck laughs, sighs or clears its throat. The page shows the text without them.
+
+## Talk to the duck with Qwen (no computer)
+
+Instead of the computer server, the robot can talk to Qwen-Omni-Realtime (`qwen3.8-omni-flash-realtime`, Alibaba Cloud Model Studio, Singapore region) directly: the Pi streams the mic to the model and plays its spoken answer, the model calls the same robot actions as tools. Only Internet access is needed.
+
+1. In Model Studio (international site), create an API key and note your workspace ID (Workspace ID on the workspace page; it is not the model name).
+2. Give them to the robot, either in its environment (`~/.bashrc`):
+
+   ```bash
+   export DASHSCOPE_API_KEY=...
+   export DASHSCOPE_WORKSPACE_ID=...
+   ```
+
+   or in `~/.dashscope.env` (same two `KEY=value` lines, `chmod 600 ~/.dashscope.env`). Never commit them.
+3. Run the walk with Qwen:
+
+   ```bash
+   python v2_rl_walk_mujoco.py --onnx_model_path <model.onnx> --controller web --voice_chat qwen
+   ```
+
+   When started over ssh, use `bash -ic "..."` so `~/.bashrc` is read. `"qwen_voice": "Tina"` in `duck_config.json` picks the voice.
+
+Differences from the computer server:
+
+- **🎤 Giữ để nói** works the same. **👂 Gọi tên** listens all the time without a wake word: Qwen hears when you stop talking and answers (no "Vịt ơi" needed).
+- **Hỏi** (typed questions) does not work: the service refuses typed text. Typing "dừng lại" still stops the duck.
+- One voice for everything (Qwen's), no VieNeu voice menu or sound cues.
+- Its transcript (shown on the page and in the log) is made by a separate model and is sometimes in the wrong language; the answer is made from the audio itself. The duck is told to ask again rather than move when it did not hear clearly.
+- A session lasts at most 120 minutes; the robot reconnects by itself.
+
+`scripts/qwen_realtime_chat.py` is a standalone version for testing the mic, speaker and account without the walk (`--voice`, `--gain`, `--verbose`; `--barge-in` lets you interrupt it).
 
 ## Battery
 
